@@ -6,21 +6,7 @@ from time import sleep
 
 import sonda_significado_publico as sonda
 import supabase_rest
-from verificar_capacidade_banco import ler_uso
-
-
-def faixa(usados):
-    if usados >= 480_000_000:
-        return "bloqueio"
-    if usados >= 450_000_000:
-        return "perigo"
-    if usados >= 425_000_000:
-        return "incidente"
-    if usados >= 375_000_000:
-        return "arquivamento prioritário"
-    if usados > 350_000_000:
-        return "preventiva"
-    return "normal"
+from verificar_capacidade_banco import faixa, ler_uso
 
 
 def conferir(dia, registrar):

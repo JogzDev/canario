@@ -484,6 +484,21 @@ async function main() {
     }
     await aplicar(p30);
     await aplicar(provasArquivo);
+    await aplicar(path.join(AQUI, 'fixture_a71.sql'));
+    const a71 = path.join(REPOSITORIO, mig('20261214020000_a71_vigia_sem_avisos_repetidos'));
+    const vigia = await readFile(a71, 'utf8');
+    const testesVigia = path.join(AQUI, 'assercoes_a71.sql');
+    for (const [nome, trecho, troca] of [
+      ['duplicação', "incidentes = '[]'::jsonb", 'incidentes is not null'],
+      ['resposta', 'and r.status_code=200', ''],
+      ['nova tentativa', 'and cardinality(g.pedidos)=2', ''],
+    ]) {
+      const erro = await exigirReprovacao(nome, vigia.replace(trecho, troca),
+        await readFile(testesVigia, 'utf8'));
+      console.log('ok mutação A71 reprovada (' + nome + '): ' + erro);
+    }
+    await aplicar(a71);
+    await aplicar(testesVigia);
     console.log('LABORATORIO VERDE');
   } finally {
     await encerrar();

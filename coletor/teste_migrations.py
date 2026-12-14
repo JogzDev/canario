@@ -656,6 +656,14 @@ def main():
     if re.search(r"gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}", a63):
         return falhar("a A63 carrega um token do GitHub no texto")
 
+    _, vigia = ultima_definicao(arquivos, "create or replace function public.registrar_respostas_do_pipeline()")
+    for trecho in ("and cardinality(g.pedidos)=2 and r.status_code=200", "incidentes = '[]'::jsonb",
+                   "labels=pipeline-vermelho", "array_append(pedidos,pedido)",
+                   "m.segmento='feminino_casual_br'", "on conflict (tipo, data_operacional) do nothing",
+                   "from public, anon, authenticated, service_role;"):
+        if trecho not in vigia:
+            return falhar("A71 perdeu " + trecho)
+
     # A64: a leitura especifica procura pecas pelo nome. Sinal vindo da Luna
     # e texto escapado, nunca padrao; so peca ativa do painel publicado conta;
     # so a Edge Function (chave de servico) chama.

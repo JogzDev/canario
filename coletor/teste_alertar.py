@@ -7,7 +7,7 @@ import sys
 sys.path.insert(0, os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ferramentas"))
 
-from alertar import corpo_da_falha, decidir  # noqa: E402
+from alertar import Github, corpo_da_falha, decidir  # noqa: E402
 
 
 def main():
@@ -16,9 +16,8 @@ def main():
         print("FALHOU: falha sem incidente aberto nao abriu alerta")
         return 1
 
-    # Segunda, terceira, quarta noite: COMENTA na mesma issue. Cinco noites
-    # vermelhas geram uma issue com cinco comentarios, nao cinco issues --
-    # alarme que dispara todo dia deixa de ser lido em uma semana.
+    # Outra noite vermelha usa a mesma issue. Antes de comentar,
+    # falha_repetida confere se o estado mudou.
     if decidir("vermelho", {"number": 7}) != "comentar":
         print("FALHOU: segunda falha abriria issue nova e viraria ruido")
         return 1
@@ -47,6 +46,17 @@ def main():
         return 1
 
     corpo = corpo_da_falha("https://exemplo/run/1", "Pipeline diario", "motor")
+    api = Github("lab", "")
+    aberta = {"number": 7, "body": corpo, "comments": 0}
+    assert api.falha_repetida(aberta, "motor")
+    assert not api.falha_repetida(aberta, "arquivo")
+    aberta["comments"] = 3
+    def ultima(metodo, rota):
+        assert metodo == "GET" and rota == "/issues/7/comments?per_page=1&page=3"
+        return [{"body": corpo_da_falha("outra", "Pipeline diario", "arquivo")}]
+    api._pedir = ultima
+    assert not api.falha_repetida(aberta, "motor")
+    assert api.falha_repetida(aberta, "arquivo")
     for esperado in ("Pipeline diario", "motor", "SAUDE.md", "desta execução",
                      "fecha sozinha", "verificar_capacidade_banco"):
         if esperado not in corpo:

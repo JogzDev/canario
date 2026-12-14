@@ -22,9 +22,9 @@ pior do que sem alarme nenhum -- o proprio portao de saude ja aprendeu isso em
 
 Tres regras:
 
-1. **Uma issue por incidente, nao por noite.** Se ja ha uma aberta, a falha de
-   hoje vira comentario nela. Cinco noites vermelhas geram uma issue com cinco
-   comentarios, nao cinco issues.
+1. **Uma issue por incidente, nao por noite.** Se ja ha uma aberta, comentar
+   somente quando muda o conjunto de resultados dos jobs. A execucao de
+   cada dia continua disponivel no historico do Actions.
 2. **Fecha sozinha quando volta o verde.** Isso e o que transforma a issue num
    indicador de estado: issue aberta significa "esta quebrado agora". Sem isso
    ela vira lixo que alguem fecha na mao meses depois.
@@ -82,6 +82,19 @@ class Github:
             if "pull_request" not in item:
                 return item
         return None
+
+    def falha_repetida(self, aberta, quem_falhou):
+        # O corpo da issue guarda o primeiro estado. Quando já houve uma
+        # mudança, só o último comentário vale para a próxima comparação.
+        anterior = aberta
+        if aberta.get("comments"):
+            ultima = self._pedir("GET", "/issues/{}/comments?per_page=1&page={}".format(
+                aberta["number"], aberta["comments"]))
+            if not ultima:
+                return False
+            anterior = ultima[0]
+        linha = "| Jobs que falharam | {} |".format(quem_falhou)
+        return bool(quem_falhou and linha in (anterior.get("body") or "").splitlines())
 
     def abrir(self, titulo, corpo):
         return self._pedir("POST", "/issues", {
@@ -153,6 +166,9 @@ def main():
                 corpo_da_falha(execucao, workflow, quem_falhou))
             print("Alerta aberto: issue #{}".format(criada.get("number")))
         elif acao == "comentar":
+            if api.falha_repetida(aberta, quem_falhou):
+                print("Incidente aberto sem mudança. Execução registrada no Actions.")
+                return 0
             api.comentar(
                 aberta["number"],
                 "Falhou de novo.\n\n" + corpo_da_falha(
