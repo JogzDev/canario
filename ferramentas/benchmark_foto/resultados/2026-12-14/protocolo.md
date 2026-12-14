@@ -1,0 +1,34 @@
+# Protocolo de avaliação local
+
+O modo `conferencia` de [foco.swift](../../foco.swift) usa o modelo do aparelho em duas sessões e faz uma terceira consulta local se houver indício de estampa. A primeira sessão descreve a peça dominante e escolhe a categoria, a cor principal e dois atributos preliminares. A segunda trata a superfície e a barra conforme a categoria. A terceira confere se um motivo cobre a peça. Cada sessão recebe os pixels. As sessões de detalhe recebem também o nome da categoria escolhida na primeira etapa.
+
+A descrição livre é descartada. A saída guarda o identificador do ensaio, a versão, os quatro atributos, a duração e eventual tipo de erro. Os modos antigos continuam disponíveis. Este código fica fora do binário do app.
+
+## Critérios fixados antes da validação externa
+
+- O desenvolvimento usa as 99 imagens comuns a 13/12 e às respostas salvas de setembro. Houve comparação de várias instruções e decisões de combinação nessa amostra. A referência remota é a resposta gravada do 5.6 Luna para cada uma das mesmas fotos.
+- Cada comparação exige os mesmos identificadores uma única vez. Erro de leitura ou escolha de outra peça perde o ponto dos atributos com gabarito. A categoria aceita qualquer alternativa marcada pelo avaliador. Os atributos exigem a peça indicada como alvo.
+- A medida de estampa inclui os tecidos lisos. Fotos em que o gabarito aceita tanto liso como estampado entram no total e ficam fora dos dois subgrupos. A coluna de comprimento no app considera somente saias e vestidos, conforme [FormularioDaPeca](../../../../app/Canario/Rede/Traducao.swift).
+- Para a amostra independente, usamos as [anotações de validação da Fashionpedia 2020](https://github.com/cvdfoundation/fashionpedia) com identificadores de licença 0 ou 1. A peça de maior área anotada precisa ser um vestido ou uma saia, ter pelo menos 1,5 vez a área da segunda roupa e ter um único comprimento classificável. Excluímos grupos marcados como multidão. A área é usada apenas na seleção da amostra. A imagem entra inteira, sem recorte, máscara, descrição ou rótulo de referência.
+- Micro, mini e acima do joelho correspondem a curto. Joelho, abaixo do joelho e midi correspondem a midi. Maxi e até o chão correspondem a longo. O [mapeamento explícito](../../validar_fashionpedia.py) ignora padrões com múltiplas marcações ou sem equivalente inequívoco. Eles continuam valendo para comprimento e categoria.
+- Há 81 vestidos e 16 saias, totalizando 97 fotos. As 79 com estampa comparável incluem 61 lisas e 18 estampadas. Não há referência de cor nessa comparação. Apenas a primeira e a terceira versão local são avaliadas na amostra externa.
+- O SHA-256 do arquivo de anotações é `f831f415edad12d52acde8b138fe7ebd1592b57bf0dcd6a3b63ba8cabd208223`. O do programa Swift é `bd1c9891925c43d455107016547982302bd0843dd583d6bd8cc465748faa1f45`.
+
+## Reprodução
+
+Use o diretório `ferramentas/benchmark_foto`. Os testes Python usam somente arquivos locais. Para inferência, o Mac precisa do modelo local disponível e de macOS 27. Não há etapa paga nem alternativa na nuvem.
+
+Para o conjunto do projeto, use o manifesto local das 99 imagens preparadas como em [13/12](../2026-12-13/README.md). Cada entrada tem apenas `id` e `arquivo`. Para a validação externa, obtenha os [metadados](https://s3.amazonaws.com/ifashionist-dataset/annotations/instances_attributes_val2020.json) e o [arquivo de validação e teste](https://s3.amazonaws.com/ifashionist-dataset/images/val_test2020.zip) indicados pelo projeto. As fotos permanecem fora do repositório. Use uma pasta de saída nova.
+
+```sh
+python3 teste_atributos.py
+xcrun swiftc -O -warnings-as-errors foco.swift -o /tmp/foco3
+/tmp/foco3 locais.json /tmp/projeto.jsonl conferencia
+python3 comparar_atributos.py /tmp/projeto.jsonl
+python3 validar_fashionpedia.py preparar instances_attributes_val2020.json val_test2020.zip /tmp/externas
+/tmp/foco3 /tmp/externas/locais.json /tmp/controle.jsonl simples
+/tmp/foco3 /tmp/externas/locais.json /tmp/independente.jsonl conferencia
+python3 validar_fashionpedia.py conferir instances_attributes_val2020.json /tmp/controle.jsonl /tmp/independente.jsonl
+```
+
+Os resultados podem variar com o aparelho e a versão do modelo do sistema. A amostra de desenvolvimento não permite concluir equivalência para outras fotos. A validação externa mede o progresso entre versões locais e não comprova equivalência com o modelo remoto.

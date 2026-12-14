@@ -84,12 +84,244 @@ Where would the bottom edge of this garment sit on the body? Estimate from
 its waist-to-hem proportions if laid flat. Ignore sleeves. For shirts, tops,
 jackets or an invisible bottom edge, answer not_applicable.
 """
+
+// A descrição curta é um passo interno. Ela não sai da sessão e não entra
+// no arquivo de respostas. A segunda sessão conhece só o nome da peça.
+private struct Peca: Decodable {
+    let item, color, hem, pattern: String
+}
+private struct Tecido: Decodable {
+    let surface, design: String
+    let hem: String?
+}
+
+private func escolhas(_ nome: String, _ opcoes: [String]) -> DynamicGenerationSchema {
+    DynamicGenerationSchema(name: nome, anyOf: opcoes)
+}
+
+private func analisar<T: Decodable>(
+    _ foto: Entrada, instrucoes: String,
+    pedido: String, raiz: DynamicGenerationSchema
+) async throws -> T {
+    let esquema = try GenerationSchema(root: raiz, dependencies: [])
+    let sessao = LanguageModelSession(model: SystemLanguageModel.default, instructions: instrucoes)
+    let r = try await sessao.respond(
+        to: Prompt {
+            pedido
+            Attachment(imageURL: URL(fileURLWithPath: foto.arquivo))
+        },
+        schema: esquema, options: GenerationOptions(samplingMode: .greedy))
+    return try JSONDecoder().decode(T.self, from: Data(r.content.jsonString.utf8))
+}
+
+private func identificar(_ foto: Entrada) async throws -> Peca {
+    let instrucoes = """
+        Identify one main item of clothing. Prefer a centered garment visible from top to hem,
+        occupying the most space. A waist seam in one piece is not a separate top. A visible top
+        edge overlapping a waistband means two garments. A skirt is a continuous panel.
+        Only call it shorts if you see two separate short legs with a crotch. Pullovers and
+        hoodies are tops, not jackets. A shirt has a placket and collar. Blazers are jackets.
+        Ignore skin, accessories, other garments and the background.
+        Describe the main garment briefly with length, color, pattern and type. If there is no
+        clear target, choose uncertain. Folds, knit texture, buttons, trim, fading, lace and logos
+        are not prints. Polka dots are geometric. Checks have crossing lines.
+        Length is above the knee for mini and shorts, knee to calf for midi, ankle to floor for
+        maxi and full trousers. Ignore sleeves. Use hidden when inapplicable or cropped out.
+        """
+    let raiz = DynamicGenerationSchema(
+        name: "clothing",
+        properties: [
+            .init(
+                name: "caption", description: "A brief description of the main item only, up to eight words",
+                schema: DynamicGenerationSchema(type: String.self)),
+            .init(
+                name: "item",
+                schema: escolhas(
+                    "kind",
+                    [
+                        "dress", "jumpsuit", "skirt", "pants", "shorts", "button_down_shirt",
+                        "jacket_or_coat", "top", "unclear",
+                    ])),
+            .init(
+                name: "color",
+                schema: escolhas(
+                    "primaryColor",
+                    [
+                        "black", "white_or_cream", "gray", "blue", "green", "purple", "red_or_pink",
+                        "yellow_or_orange", "brown_or_tan", "other", "unclear",
+                    ].sorted())),
+            .init(name: "hem", schema: escolhas("length", ["short", "midi", "long", "hidden"])),
+            .init(
+                name: "pattern",
+                schema: escolhas(
+                    "print",
+                    [
+                        "solid", "stripes", "checks", "floral", "animal_print", "geometric", "pictures",
+                        "unclear",
+                    ])),
+        ])
+    let pedido = "Which garment is shown? Classify its features."
+    return try await analisar(foto, instrucoes: instrucoes, pedido: pedido, raiz: raiz)
+}
+
+private func conferirTecido(_ foto: Entrada, tipo: String) async throws -> Tecido {
+    let item = tipo.replacingOccurrences(of: "_", with: " ")
+    let instrucoes = """
+        Examine only the fabric of the requested garment. Ignore the background and the other clothes.
+        First look for clear recurring motifs across the material. Plain or textured fabric, faded
+        denim, tailoring lines, folds, ribbing, knit texture, lace, trim, buttons and small logos
+        count as plain. Label only visible repeated prints. Parallel lines are stripes. Crossing
+        stripes are checks. Dots or repeated shapes are geometric. Pictures are graphics.
+        Judge the bottom hem of the garment, ignoring the sleeve length. A mini ends above
+        the knee, a midi near the knee or mid-calf, a maxi at the ankle or floor. Estimate
+        from proportions if on a hanger. Do not assert length if cropped out of frame.
+        """
+    var campos: [DynamicGenerationSchema.Property] = [
+        .init(
+            name: "surface", description: "Is there a distinct print covering the garment fabric?",
+            schema: escolhas("fabric", ["plain", "patterned", "cannot_see"])),
+        .init(
+            name: "design", description: "Choose none for an unprinted fabric.",
+            schema: escolhas(
+                "motif",
+                [
+                    "none", "flowers", "checks", "dots_or_geometric", "stripes", "animal_print",
+                    "repeated_graphics", "uncertain",
+                ])),
+    ]
+    let opcoes: [String]
+    switch tipo {
+    case "dress", "skirt": opcoes = ["mini", "midi", "maxi", "hidden"]
+    case "pants", "jumpsuit": opcoes = ["full_length", "mid_calf", "hidden"]
+    case "shorts": opcoes = ["above_knee", "hidden"]
+    default: opcoes = []
+    }
+    if !opcoes.isEmpty {
+        campos.append(
+            .init(
+                name: "hem", description: "Length of the requested item", schema: escolhas("hemline", opcoes))
+        )
+    }
+    let raiz = DynamicGenerationSchema(name: "garmentDetails", properties: campos)
+    let pedido = "Is the " + item + " plain or patterned? Check only this piece."
+    return try await analisar(foto, instrucoes: instrucoes, pedido: pedido, raiz: raiz)
+}
+
+private struct Cobertura: Decodable {
+    let motif: String
+}
+
+// Uma terceira leitura só é necessária quando há indício de estampa.
+// As alternativas de barra seguem no esquema para manter o contexto da peça,
+// mas para o comprimento só vale a pergunta específica da etapa anterior.
+private func conferirCobertura(_ foto: Entrada, tipo: String) async throws -> Cobertura {
+    let item = tipo.replacingOccurrences(of: "_", with: " ")
+    let instrucoes = """
+        You are inspecting ONE requested garment. Ignore other layers, accessories and scenery.
+        What covers most of its fabric? Describe a print only if the same motif is clearly visible
+        in several places. If there is no all-over print select plain, even with a logo, text in
+        one place, a patch, buttons, side trim, a belt, lace, texture, ribs, distressing or pleats.
+        Straight parallel bands are stripes. Lines crossing in both directions are checks.
+        Polka dots, diamonds and repeated abstract shapes are geometric. Animal print means
+        spotted fur or zebra stripes. Illustrated objects or creatures are graphics.
+        Estimate the bottom edge of the requested item. For a flat garment use proportions of
+        the skirt or legs relative to its width. If the bottom edge is outside the frame or
+        obscured, mark it hidden. Do not use the length of sleeves.
+        """
+    var campos: [DynamicGenerationSchema.Property] = [
+        .init(
+            name: "motif",
+            description: "Main pattern on this garment only. Plain if no clear repeated print.",
+            schema: escolhas(
+                "fabric",
+                ["plain", "stripes", "checks", "floral", "geometric", "animal_print", "graphics", "unclear"]))
+    ]
+    let opcoes: [String]
+    switch tipo {
+    case "dress", "skirt": opcoes = ["short", "midi", "maxi", "hidden"]
+    case "pants", "jumpsuit": opcoes = ["long", "capri", "hidden"]
+    case "shorts": opcoes = ["short", "hidden"]
+    default: opcoes = []
+    }
+    if !opcoes.isEmpty {
+        campos.append(
+            .init(
+                name: "hem",
+                description:
+                    "Short ends above the knee, midi near the knee or mid-calf, maxi or long at ankle or floor. Capri pants end near the calf.",
+                schema: escolhas("hemline", opcoes)))
+    }
+    let raiz = DynamicGenerationSchema(name: "details", properties: campos)
+    let pedido = "Inspect the " + item + ". Ignore everything else."
+    return try await analisar(foto, instrucoes: instrucoes, pedido: pedido, raiz: raiz)
+}
+
+private func estampaDaPeca(_ foto: Entrada, _ peca: Peca, _ detalhe: Tecido) async throws -> String {
+    let inicial = [
+        "solid": "liso", "stripes": "listra", "checks": "xadrez", "floral": "floral",
+        "animal_print": "animal_print", "geometric": "geometrica", "pictures": "conversacional",
+    ]
+    let motivos = [
+        "flowers": "floral", "checks": "xadrez", "dots_or_geometric": "geometrica",
+        "stripes": "listra", "animal_print": "animal_print", "repeated_graphics": "conversacional",
+    ]
+    let sugestao = inicial[peca.pattern]
+    let motivo = motivos[detalhe.design]
+    if detalhe.surface == "cannot_see" { return "not_visible" }
+    // Se a leitura de superfície diz liso, só reabrir a decisão quando
+    // as duas classificações independentes indicam o mesmo motivo.
+    let lisa = detalhe.surface == "plain"
+    if lisa && (motivo == nil || motivo != sugestao) { return "liso" }
+    let cobertura = try await conferirCobertura(foto, tipo: peca.item)
+    let confirmados = [
+        "plain": "liso", "stripes": "listra", "checks": "xadrez",
+        "floral": "floral", "geometric": "geometrica", "animal_print": "animal_print",
+        "graphics": "conversacional",
+    ]
+    guard let padrao = confirmados[cobertura.motif] else { return "not_visible" }
+    if lisa { return motivo == padrao ? padrao : "liso" }
+    // Estampa figurativa genérica aceita o tipo mais específico reconhecido na primeira leitura.
+    if padrao == "conversacional", let sugestao, sugestao != "liso" { return sugestao }
+    return padrao
+}
+
+private func barraDaPeca(_ peca: Peca, _ detalhe: Tecido) -> String {
+    guard let hem = detalhe.hem, hem != "hidden" else { return "not_visible" }
+    switch peca.item {
+    case "dress", "skirt":
+        return ["mini": "curto", "midi": "midi", "maxi": "longo"][hem] ?? "not_visible"
+    case "pants", "jumpsuit":
+        if peca.hem == "long" || hem == "full_length" { return "longo" }
+        return hem == "mid_calf" ? "midi" : "not_visible"
+    case "shorts":
+        return hem == "above_knee" ? "curto" : "not_visible"
+    default:
+        return "not_visible"
+    }
+}
+
+private func conferirAtributos(_ foto: Entrada) async throws -> Resposta {
+    let peca = try await identificar(foto)
+    guard let categoria = categorias[peca.item], let cor = cores[peca.color]
+    else { throw CocoaError(.coderInvalidValue) }
+    guard peca.item != "unclear" else {
+        return Resposta(
+            garment_structure: categoria, pattern: "not_visible", colors: [], length: "not_visible")
+    }
+    let detalhe = try await conferirTecido(foto, tipo: peca.item)
+    return Resposta(
+        garment_structure: categoria, pattern: try await estampaDaPeca(foto, peca, detalhe),
+        colors: cor == "not_visible" ? [] : [cor], length: barraDaPeca(peca, detalhe))
+}
+
 let args = CommandLine.arguments
-guard args.count == 4, ["simples", "revisao"].contains(args[3]), SystemLanguageModel.default.isAvailable else {
-    print("Requer modelo local disponível. Uso: foco locais.json saida.jsonl simples|revisao")
+guard args.count == 4, ["simples", "revisao", "conferencia"].contains(args[3]), SystemLanguageModel.default.isAvailable else {
+    print("Requer modelo local disponível. Uso: foco locais.json saida.jsonl simples|revisao|conferencia")
     exit(2)
 }
 let revisar = args[3] == "revisao"
+let conferir = args[3] == "conferencia"
+let modelo = conferir ? "apple-foco-v3" : (revisar ? "apple-foco-v2" : "apple-foco-v1")
 let fotos = try JSONDecoder().decode([Entrada].self, from: Data(contentsOf: URL(fileURLWithPath: args[1])))
 let saida = URL(fileURLWithPath: args[2])
 try Data().write(to: saida, options: .withoutOverwriting)
@@ -100,36 +332,40 @@ for foto in fotos {
     var resposta: Resposta?
     var erro: String?
     do {
-        let sessao = LanguageModelSession(model: SystemLanguageModel.default, instructions: instrucoes)
-        let r = try await sessao.respond(
-            to: Prompt { "Classify the garment."; Attachment(imageURL: URL(fileURLWithPath: foto.arquivo)) },
-            schema: esquema, options: GenerationOptions(samplingMode: .greedy))
-        let leitura = try JSONDecoder().decode(Escolha.self, from: Data(r.content.jsonString.utf8))
-        guard let item = categorias[leitura.item], let cor = cores[leitura.color],
-              let estampa = estampas[leitura.pattern], let comprimento = comprimentos[leitura.length]
-        else { throw CocoaError(.coderInvalidValue) }
-        let incerto = leitura.item == "unclear"
-        var padrao = estampa
-        var barra = comprimento
-        if revisar && !incerto {
-            let detalhe = LanguageModelSession(model: SystemLanguageModel.default, instructions: instrucaoDetalhes)
-            let pedido = "Describe the " + leitura.item
-            let d = try await detalhe.respond(
-                to: Prompt { pedido; Attachment(imageURL: URL(fileURLWithPath: foto.arquivo)) },
-                schema: esquemaDetalhes, options: GenerationOptions(samplingMode: .greedy))
-            let v = try JSONDecoder().decode(Detalhes.self, from: Data(d.content.jsonString.utf8))
-            guard let novaEstampa = estampas[v.printType], let posicao = barras[v.hem]
+        if conferir {
+            resposta = try await conferirAtributos(foto)
+        } else {
+            let sessao = LanguageModelSession(model: SystemLanguageModel.default, instructions: instrucoes)
+            let r = try await sessao.respond(
+                to: Prompt { "Classify the garment."; Attachment(imageURL: URL(fileURLWithPath: foto.arquivo)) },
+                schema: esquema, options: GenerationOptions(samplingMode: .greedy))
+            let leitura = try JSONDecoder().decode(Escolha.self, from: Data(r.content.jsonString.utf8))
+            guard let item = categorias[leitura.item], let cor = cores[leitura.color],
+                  let estampa = estampas[leitura.pattern], let comprimento = comprimentos[leitura.length]
             else { throw CocoaError(.coderInvalidValue) }
-            padrao = novaEstampa
-            barra = posicao
+            let incerto = leitura.item == "unclear"
+            var padrao = estampa
+            var barra = comprimento
+            if revisar && !incerto {
+                let detalhe = LanguageModelSession(model: SystemLanguageModel.default, instructions: instrucaoDetalhes)
+                let pedido = "Describe the " + leitura.item
+                let d = try await detalhe.respond(
+                    to: Prompt { pedido; Attachment(imageURL: URL(fileURLWithPath: foto.arquivo)) },
+                    schema: esquemaDetalhes, options: GenerationOptions(samplingMode: .greedy))
+                let v = try JSONDecoder().decode(Detalhes.self, from: Data(d.content.jsonString.utf8))
+                guard let novaEstampa = estampas[v.printType], let posicao = barras[v.hem]
+                else { throw CocoaError(.coderInvalidValue) }
+                padrao = novaEstampa
+                barra = posicao
+            }
+            resposta = Resposta(garment_structure: item, pattern: incerto ? "not_visible" : padrao,
+                                colors: incerto || cor == "not_visible" ? [] : [cor],
+                                length: incerto ? "not_visible" : barra)
         }
-        resposta = Resposta(garment_structure: item, pattern: incerto ? "not_visible" : padrao,
-                            colors: incerto || cor == "not_visible" ? [] : [cor],
-                            length: incerto ? "not_visible" : barra)
     } catch {
         erro = String(describing: type(of: error))
     }
-    let linha = Linha(id: foto.id, modelo: revisar ? "apple-foco-v2" : "apple-foco-v1",
+    let linha = Linha(id: foto.id, modelo: modelo,
                       segundos: Date().timeIntervalSince(inicio), resposta: resposta, erro: erro)
     try arquivo.write(contentsOf: JSONEncoder().encode(linha) + Data([10]))
 }
