@@ -25,6 +25,7 @@ antes, e é justamente a forma da recusa que diz em que estado ela está.
 
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -74,18 +75,18 @@ def classificar(codigo, dados):
             codigo, json.dumps(dados, ensure_ascii=False)[:200]))
 
 
-def perguntar(url, chave, timeout=45):
+def perguntar(url, chave, timeout=45, *, versao=False):
     pedido = urllib.request.Request(
-        url.rstrip("/") + "/functions/v1/analisar-peca",
-        data=b"{}",
+        url.rstrip("/") + "/functions/v1/analisar-peca" + ("?contrato=1" if versao else ""),
+        data=None if versao else b"{}",
         # Os dois cabecalhos: o gateway das Edge Functions exige `apikey`
         # (so `Authorization` devolve INVALID_CREDENTIALS, medido em 19/08) e
         # `Authorization` e o que uma chave de service role espera. Mandar os
         # dois cobre as duas formas de chave sem custo.
-        headers={"apikey": chave,
-                 "Authorization": "Bearer " + chave,
-                 "Content-Type": "application/json"},
-        method="POST")
+        headers={"apikey": chave} if versao else {
+            "apikey": chave, "Authorization": "Bearer " + chave,
+            "Content-Type": "application/json"},
+        method="GET" if versao else "POST")
     try:
         with urllib.request.urlopen(pedido, timeout=timeout) as resposta:
             return resposta.status, json.loads(resposta.read() or b"{}")
@@ -133,6 +134,16 @@ def main():
         print("::notice title=Rota paga de visão::" + mensagem)
     else:
         print(mensagem)
+    # Um push pode anteceder o deploy. A execução diária e a manual
+    # verificam também a consulta sem foto, com o mesmo cabeçalho do iOS.
+    if os.environ.get("GITHUB_EVENT_NAME") != "push":
+        status, resposta = perguntar(url, chave, versao=True)
+        if not (status == 200 and isinstance(resposta, dict)
+                and set(resposta) == {"contrato"}
+                and re.fullmatch("[a-f0-9]{64}", str(resposta["contrato"]))):
+            print("::error::Consulta de versão visual inválida (HTTP {})".format(status))
+            return 1
+        print("Versão visual confirmada sem foto (HTTP 200).")
     return 0
 
 
