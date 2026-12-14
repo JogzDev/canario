@@ -57,6 +57,19 @@ def main():
         print("FALHOU: P26 só pode reconstruir o índice de oferta")
         return 1
 
+    arquivo31, = [a for a in arquivos if "_p31_" in a]
+    with open(arquivo31, encoding="utf-8") as arquivo:
+        espaco = arquivo.read().lower()
+    for trecho in ("23 5 * * *", "cota <= 350000000", "antes-novo < 8000000",
+                   "0.70*antes", "cota + 1.2*novo >= 450000000", "3*novo > 900000000",
+                   "access exclusive mode nowait", "pg_try_advisory_xact_lock",
+                   "cluster public.snapshots using snapshots_produto_id_data_key",
+                   "is distinct from assinatura", "pg_total_relation_size(alvo) >= antes"):
+        if trecho not in espaco:
+            return falhar("P31 perdeu " + trecho)
+    if any(op in espaco for op in ("delete from", "truncate ", "insert into", "update public.", "drop ")):
+        return falhar("P31 deve só reorganizar espaço físico")
+
     for sufixo, tabelas in [("p28", ("eventos", "curva_tamanhos", "indices_semanais")),
                              ("p29", ("series_semanais",))]:
         caminho, = [a for a in arquivos if "_{}_".format(sufixo) in a]

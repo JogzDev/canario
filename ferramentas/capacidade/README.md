@@ -443,3 +443,16 @@ estrutura correspondente à versão do arquivo, pela ordem de id, usando
 `json_populate_record(null::public.snapshots, linha)`. Confira a assinatura
 da nova exportação antes de considerar restauração de produção. O fluxo
 diário nunca faz INSERT de volta na tabela.
+
+## P31 · Espaço vazio após a retenção
+
+Às 2h23 de Brasília o banco verifica a ocupação de `snapshots`. Acima de
+350 MB na cota total e com ao menos 12 MB nessa tabela, estima o espaço
+necessário para reconstruí-la. Só reorganiza se puder recuperar ao menos
+8 MB e 30% da relação, com espaço para a cópia, os índices e o WAL.
+
+O comando abre mão da tentativa se o motor estiver ativo ou se houver
+leitores na hora de obter o bloqueio exclusivo. Durante a reorganização
+novos acessos podem aguardar brevemente. A transação reverte se a contagem,
+a assinatura por id ou a validade dos índices divergirem, ou se a tabela não
+encolher. A operação recupera páginas vazias e não elimina registros.
