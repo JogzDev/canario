@@ -244,9 +244,31 @@ async function sha256(value: string) {
     .map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+// O app consulta apenas a versão, sem mandar foto, dica, hash ou conta.
+// Um novo deploy invalida também mudanças na normalização e no preparo.
+export function versaoVisual(implantacao = Deno.env.get("DENO_DEPLOYMENT_ID") ?? "") {
+  return sha256(JSON.stringify([implantacao, MODELOS, PROMPT_VERSION, INSTRUCTIONS, CATEGORY_BY_STRUCTURE, schema()]));
+}
+
+export async function consultaDeVersao(req: Request) {
+  if (req.method === "GET" && new URL(req.url).searchParams.get("contrato") === "1") {
+    return response(200, { contrato: await versaoVisual() });
+  }
+  return response(405, { error: "method_not_allowed" });
+}
+
+export async function respostaVisual(text: string, model: string) {
+  const analise = normalize(JSON.parse(text), model);
+  // Resultados de reserva continuam úteis agora, mas uma nova tentativa
+  // deve voltar a usar o principal. Ignore metadados sugeridos pelo modelo.
+  delete analise.contrato;
+  if (model === MODELOS[0]) analise.contrato = await versaoVisual();
+  return response(200, analise);
+}
+
 export default {
   fetch: withSupabase({ auth: "publishable" }, async (req, ctx) => {
-    if (req.method !== "POST") return response(405, { error: "method_not_allowed" });
+    if (req.method !== "POST") return consultaDeVersao(req);
     const apiKey = Deno.env.get("OPENAI_API_KEY");
     const salt = Deno.env.get("AI_RATE_LIMIT_SALT");
     if (!apiKey || !salt || salt.length < 24) return response(503, { error: "analysis_not_configured" });
@@ -320,7 +342,7 @@ export default {
         continue;
       }
       try {
-        return response(200, normalize(JSON.parse(text), model));
+        return await respostaVisual(text, model);
       } catch {
         falha = { status: 502, error: "analysis_contract_failed" };
       }

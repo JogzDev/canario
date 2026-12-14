@@ -50,6 +50,9 @@ def main():
         'X-Content-Type-Options": "nosniff"',
         'npm:@supabase/server@1.7.0',
     ], "Edge Function")
+    assert funcao.index('if (req.method !== "POST") return consultaDeVersao(req)') < min(
+        funcao.index('Deno.env.get("OPENAI_API_KEY")'),
+        funcao.index('"_reservar_analise_visual"'), funcao.index('fetch(OPENAI_URL'))
     exigir(config, [
         "[functions.analisar-peca]",
         "verify_jwt = false",
