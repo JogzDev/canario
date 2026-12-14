@@ -42,6 +42,21 @@ def main():
         return falhar("migration fora do formato remoto: {}".format(
             ", ".join(nomes_invalidos)))
 
+    with open(os.path.join(PASTA,
+                           "20261214003500_p26_manutencao_do_indice_de_oferta.sql"),
+              encoding="utf-8") as arquivo:
+        plano = arquivo.read().lower()
+    for guarda in ("'7 5 * * *'", "antes < 8000000", "antes < 2 * estimativa",
+                   "status in ('queued', 'running')", "2 * antes > 900000000",
+                   "access exclusive mode nowait", "pg_relation_size(alvo) >= antes",
+                   "reindex index public.estado_produtos_oferta_recente;"):
+        if guarda not in plano:
+            print("FALHOU: P26 sem proteção " + guarda)
+            return 1
+    if any(acao in plano for acao in ("delete from", "truncate ", "drop ", "grant ")):
+        print("FALHOU: P26 só pode reconstruir o índice de oferta")
+        return 1
+
     _, cluster = ultima_definicao(
         arquivos, "create or replace function public.indice_do_cluster")
     exigencias_cluster = [
