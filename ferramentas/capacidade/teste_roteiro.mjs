@@ -277,7 +277,7 @@ async function main() {
       grant select, insert, update on cron.job to operador;
       create function cron.schedule(text,text,text) returns bigint language sql as $$
         insert into cron.job(jobid,jobname,schedule,command,active)
-          values (26,$1,$2,$3,true) on conflict(username,jobname) do update
+          values (case when $1='canario-espaco-das-observacoes' then 31 else 26 end,$1,$2,$3,true) on conflict(username,jobname) do update
           set schedule=excluded.schedule, command=excluded.command returning jobid
       $$;
       create function cron.alter_job(bigint, active boolean) returns void language sql as $$
@@ -532,6 +532,47 @@ async function main() {
       from public.snapshots s`)).rows[0];
     const antesCompactacao = await assinaturaSnapshots();
     const bytesAntesCompactacao = await tamanho('public.snapshots');
+
+    // P31 usa o mesmo cenário de espaço ocioso do passo 92. O ROLLBACK
+    // mantém a base de controle para exercitar o caminho manual em seguida.
+    const p31 = await readFile(path.join(MIGRATIONS,
+      '20261214020200_p31_espaco_pos_retencao.sql'), 'utf8');
+    const instalar31 = p31.replace("current_user <> 'postgres'", "current_user <> 'operador'");
+    await op.query(instalar31);
+    await op.query(instalar31);
+    const agenda31 = (await op.query('select * from cron.job where jobid=31')).rows;
+    conferir(agenda31.length === 1 && agenda31[0].active && agenda31[0].schedule === '23 5 * * *',
+      'P31 instala uma única verificação diária');
+    const normal31 = agenda31[0].command;
+    const agir31 = normal31.replace('cota <= 350000000', 'cota <= 0');
+    const intacta = async () => await tamanho('public.snapshots') === bytesAntesCompactacao;
+    await op.query(normal31);
+    conferir(await intacta(), 'P31 não age com o banco abaixo da meta');
+    await op.query(agir31.replace('450000000', '1'));
+    conferir(await intacta(), 'P31 recusa cópia sem margem de cota');
+    await op.query(agir31.replace('900000000', '1'));
+    conferir(await intacta(), 'P31 recusa cópia sem margem para o WAL');
+    await op.query("insert into motor_execucoes(status) values ('queued')");
+    await op.query(agir31);
+    conferir(await intacta(), 'P31 respeita a fila do motor');
+    await op.query("delete from motor_execucoes where status='queued'");
+    await admin.query('begin; select count(*) from public.snapshots');
+    try { await op.query(agir31); } finally { await admin.query('rollback'); }
+    conferir(await intacta(), 'P31 não espera por leitores');
+    let divergencia = false;
+    try { await op.query(agir31.replace('is distinct from assinatura', "is distinct from 'mutante'")); }
+    catch (e) { divergencia = /conteúdo divergente/.test(e.message); }
+    conferir(divergencia && await intacta(), 'P31 desfaz uma reorganização com assinatura divergente');
+    await op.query('begin');
+    try {
+      await op.query(agir31);
+      const depois31 = await assinaturaSnapshots();
+      const novo31 = Number((await op.query("select pg_total_relation_size('public.snapshots') b")).rows[0].b);
+      conferir(novo31 < bytesAntesCompactacao
+        && JSON.stringify(depois31) === JSON.stringify(antesCompactacao),
+      'P31 compacta a tabela sem perder nenhuma observação');
+      await op.query(agir31.replace('antes < 12000000', 'antes < 1'));
+    } finally { await op.query('rollback'); }
 
     // Os quatro portões particulares do passo 92 falham fechados e deixam o
     // alvo intacto antes de exercitarmos a ação.
