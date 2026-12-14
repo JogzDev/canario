@@ -186,6 +186,7 @@ final class GestorDaConta: NSObject, ObservableObject {
     }
 
     private func adotar(_ nova: SessaoDaConta) async {
+        await ReusoDaAnalise.compartilhado.usarEspacoDoUsuario(nova.usuario.id)
         sessao = nova
         await PecasSalvas.shared.usarEspacoDoUsuario(nova.usuario.id)
         await LeiturasSalvas.shared.usarEspacoDoUsuario(nova.usuario.id)

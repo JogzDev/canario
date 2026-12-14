@@ -1096,11 +1096,9 @@ struct ImportarPeca: View {
         let marcas = Importacao.marcasNoTexto(leitura.texto)
 
         if let dadosParaNuvem {
-            await RegistroDeAnalises.shared.registrar()
-            avisoDeUso = await RegistroDeAnalises.shared.aviso()
             do {
                 let analise = try await Supabase.shared.analisarPeca(
-                    dadosParaNuvem, alvo: descricaoDoAlvo)
+                    dadosParaNuvem, alvo: descricaoDoAlvo, termos: termos)
                 if analise.alvoAmbiguo {
                     detectados = []
                     coresPorPrioridade = []
@@ -1168,10 +1166,14 @@ struct ImportarPeca: View {
                         erro = frase("The analysis returned an invalid category. Choose the attributes manually.")
                     }
                 }
+            } catch is CancellationError {
+                lendo = false
+                return
             } catch {
                 aplicarLeituraLocal(leitura,
                     mensagem: frase("Cloud visual analysis is unavailable right now. I kept the on-device reading; choose the missing attributes manually."))
             }
+            avisoDeUso = await RegistroDeAnalises.shared.aviso()
         } else {
             aplicarLeituraLocal(leitura)
         }

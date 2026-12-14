@@ -267,6 +267,7 @@ private struct AjustesDoMenu: View {
             Button("Cancel", role: .cancel) {}
             Button("Delete", role: .destructive) {
                 Task {
+                    await ReusoDaAnalise.compartilhado.limpar()
                     await PecasSalvas.shared.apagarTudo()
                     quantidade = 0
                 }

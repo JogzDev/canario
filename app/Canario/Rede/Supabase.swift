@@ -5,7 +5,7 @@ import Foundation
 /// Os nomes livres nunca entram no motor de tendências. Somente ids que já
 /// existem na taxonomia podem pré-preencher o formulário, e a escolha humana
 /// continua sendo o dado final salvo no Closet.
-struct AnaliseVisualRemota: Decodable, Equatable {
+struct AnaliseVisualRemota: Codable, Equatable, Sendable {
     let targetClarity: String
     let garmentStructure: String
     let category: String
@@ -90,6 +90,10 @@ actor Supabase {
     private let chave: String
     private let sessao: URLSession
     private let esperaEntreTentativas: UInt64
+    private let reuso: ReusoDaAnalise
+    private let registro: RegistroDeAnalises
+    private let preferenciaVisual: PreferenciasDaAnaliseVisual
+    private let permiteAnalise: Bool
 
     /// Erros que a interface precisa saber diferenciar para ser honesta.
     enum Falha: LocalizedError {
@@ -196,6 +200,10 @@ actor Supabase {
         cfg.waitsForConnectivity = false
         self.sessao = URLSession(configuration: cfg)
         self.esperaEntreTentativas = 400_000_000
+        self.reuso = .compartilhado
+        self.registro = .shared
+        self.preferenciaVisual = .shared
+        self.permiteAnalise = Self.analiseRemotaHabilitada
     }
 
     /// Inicializador injetável para verificar o contrato HTTP sem tocar na
@@ -203,7 +211,14 @@ actor Supabase {
     /// endpoint, chave publicável e sessão. A espera configurável mantém o
     /// teste da segunda tentativa instantâneo.
     init(url: URL, chave: String, sessao: URLSession,
-         esperaEntreTentativas: UInt64 = 400_000_000) {
+         esperaEntreTentativas: UInt64 = 400_000_000,
+         permiteAnalise: Bool = false, reuso: ReusoDaAnalise = ReusoDaAnalise(),
+         registro: RegistroDeAnalises = .shared,
+         preferenciaVisual: PreferenciasDaAnaliseVisual = .shared) {
+        self.reuso = reuso
+        self.registro = registro
+        self.preferenciaVisual = preferenciaVisual
+        self.permiteAnalise = permiteAnalise
         self.url = Self.endpointSeguro(url.absoluteString)
         self.chave = chave
         self.sessao = sessao
@@ -378,9 +393,9 @@ actor Supabase {
 
     /// Envia apenas a miniatura já reamostrada e sem metadados para a função
     /// segura do projeto. A chave da OpenAI nunca atravessa esta fronteira.
-    func analisarPeca(_ dados: Data, alvo: String? = nil) async throws
+    func analisarPeca(_ dados: Data, alvo: String? = nil, termos: [Termo]) async throws
         -> AnaliseVisualRemota {
-        guard configurado, Self.analiseRemotaHabilitada else {
+        guard configurado, permiteAnalise else {
             throw Falha.semConfiguracao
         }
         guard !dados.isEmpty, dados.count <= 3_000_000 else {
@@ -396,7 +411,30 @@ actor Supabase {
             throw Falha.resposta(415, "unsupported_image_type")
         }
 
+        guard await preferenciaVisual.preferencia() == .nuvem else { throw CancellationError() }
         let endereco = url.appendingPathComponent("functions/v1/analisar-peca")
+        let dica = String((alvo ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(160))
+        let chaveFoto = try ChaveDaFoto(dados: dados, alvo: dica, termos: termos, destino: endereco)
+        return try await reuso.foto(chaveFoto, termos: termos, conferir: { contrato in
+            // Só a versão do servidor. Nenhuma imagem, dica ou hash da pessoa.
+            var req = URLRequest(url: endereco.appending(queryItems: [URLQueryItem(name: "contrato", value: "1")]),
+                                 cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
+            req.setValue(self.chave, forHTTPHeaderField: "apikey")
+            let bytes = try await self.comUmaSegundaChance(req)
+            struct Versao: Decodable { let contrato: String }
+            let atual = try JSONDecoder().decode(Versao.self, from: bytes).contrato
+            guard ResultadoDaFoto.versaoValida(atual) else {
+                throw Falha.resposta(502, "analysis_contract_failed")
+            }
+            return atual == contrato
+        }, enviar: {
+            try await self.enviarFoto(dados, tipo: tipo, dica: dica, endereco: endereco)
+        })
+    }
+
+    private func enviarFoto(_ dados: Data, tipo: String, dica: String, endereco: URL)
+        async throws -> ResultadoDaFoto {
+        guard await preferenciaVisual.preferencia() == .nuvem else { throw CancellationError() }
         var req = URLRequest(url: endereco,
                              cachePolicy: .reloadIgnoringLocalCacheData,
                              timeoutInterval: 30)
@@ -410,15 +448,16 @@ actor Supabase {
             "image_base64": dados.base64EncodedString(),
             "media_type": tipo,
         ]
-        if let alvo {
-            let limpo = alvo.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !limpo.isEmpty { corpo["target_hint"] = String(limpo.prefix(160)) }
-        }
+        if !dica.isEmpty { corpo["target_hint"] = dica }
         req.httpBody = try JSONSerialization.data(withJSONObject: corpo)
-
-        let resposta = try await comUmaSegundaChance(req)
+        try Task.checkCancellation()
+        await registro.registrar()
+        let resposta = try await pedidoPago(req)
         do {
-            return try JSONDecoder().decode(AnaliseVisualRemota.self, from: resposta)
+            struct Versao: Decodable { let contrato: String? }
+            let decoder = JSONDecoder()
+            return ResultadoDaFoto(analise: try decoder.decode(AnaliseVisualRemota.self, from: resposta),
+                                   contrato: try? decoder.decode(Versao.self, from: resposta).contrato)
         } catch {
             throw Falha.resposta(502, "analysis_contract_failed")
         }
@@ -428,13 +467,13 @@ actor Supabase {
 extension Supabase {
     /// A leitura específica (Edge Function `ler-peca`).
     ///
-    /// Uma chamada só, sem segunda chance: cada leitura custa três chamadas da
-    /// Luna e conta no limite diário de análise. O servidor leva de 15 a 40 s
+    /// Uma chamada só, sem segunda chance. A interpretação e a verificação
+    /// podem ser reutilizadas, mas a redação ainda pode gerar custo. O servidor leva de 15 a 40 s
     /// (interpretar, buscar, verificar, calcular, escrever), por isso o prazo
     /// é bem maior que o das outras chamadas.
     func lerPeca(texto: String?, refinamento: String? = nil,
                  descricao: DescricaoDaPeca? = nil, preco: Double? = nil) async throws -> LeituraEspecifica {
-        guard configurado, Self.analiseRemotaHabilitada else { throw Falha.semConfiguracao }
+        guard configurado, permiteAnalise else { throw Falha.semConfiguracao }
         var corpo: [String: Any] = [:]
         if let texto, !texto.isEmpty { corpo["texto"] = String(texto.prefix(200)) }
         if let refinamento, !refinamento.isEmpty { corpo["refinamento"] = String(refinamento.prefix(200)) }
@@ -448,16 +487,30 @@ extension Supabase {
         req.setValue(chave, forHTTPHeaderField: "apikey")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
-        req.httpBody = try JSONSerialization.data(withJSONObject: corpo)
+        let bytes = try JSONSerialization.data(withJSONObject: corpo, options: .sortedKeys)
+        req.httpBody = bytes
+        let pedido = req
+        return try await reuso.leitura(bytes) {
+            let dados = try await self.pedidoPago(pedido)
+            do {
+                return try LeituraEspecifica.decodificar(dados)
+            } catch {
+                throw Falha.resposta(502, "reading_contract_failed")
+            }
+        }
+    }
 
-        let dados: Data
+    // Cada POST pode já ter sido cobrado, inclusive se a resposta se perdeu.
+    // A função de foto decide quando recorrer ao modelo de reserva.
+    private func pedidoPago(_ req: URLRequest) async throws -> Data {
+        try Task.checkCancellation()
         do {
             let (recebidos, resposta) = try await sessao.data(for: req)
             let codigo = (resposta as? HTTPURLResponse)?.statusCode ?? 0
             guard (200..<300).contains(codigo) else {
                 throw Falha.resposta(codigo, String(data: recebidos, encoding: .utf8) ?? "")
             }
-            dados = recebidos
+            return recebidos
         } catch let erro as URLError where erro.code == .cancelled {
             throw CancellationError()
         } catch let falha as Falha {
@@ -466,11 +519,6 @@ extension Supabase {
             throw CancellationError()
         } catch {
             throw Falha.rede(error)
-        }
-        do {
-            return try LeituraEspecifica.decodificar(dados)
-        } catch {
-            throw Falha.resposta(502, "reading_contract_failed")
         }
     }
 }
