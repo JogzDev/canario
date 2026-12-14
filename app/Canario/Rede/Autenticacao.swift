@@ -143,6 +143,7 @@ actor Autenticacao {
     private let sessaoHTTP: URLSession
     private let callback = "datadrobe://auth-callback"
     private var sessaoEmMemoria: SessaoDaConta?
+    private let reuso: ReusoDaAnalise?
 
     init() {
         let info = Bundle.main.infoDictionary
@@ -160,6 +161,7 @@ actor Autenticacao {
         cfg.waitsForConnectivity = false
         cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
         self.sessaoHTTP = URLSession(configuration: cfg)
+        self.reuso = .compartilhado
         self.sessaoEmMemoria = CofreDaConta.ler()
     }
 
@@ -167,6 +169,7 @@ actor Autenticacao {
         self.url = Self.endpointSeguro(url.absoluteString)
         self.chave = chave
         self.sessaoHTTP = sessaoHTTP
+        self.reuso = nil
         self.sessaoEmMemoria = nil
     }
 
@@ -193,7 +196,7 @@ actor Autenticacao {
             } catch {
                 // Uma queda de rede não transforma uma sessão ainda válida em
                 // logout. Se ela já expirou, fecha para não usar JWT inválido.
-                if atual.expiraEm <= Date() { limparSessao() }
+                if atual.expiraEm <= Date() { await limparSessao() }
             }
         }
         return sessaoEmMemoria
@@ -318,7 +321,7 @@ actor Autenticacao {
             _ = try? await pedir(caminho: "logout", metodo: "POST",
                                  corpo: nil, bearer: atual.accessToken)
         }
-        limparSessao()
+        await limparSessao()
     }
 
     func solicitarExclusao() async throws -> ResultadoDaExclusao {
@@ -335,7 +338,7 @@ actor Autenticacao {
         }
         let respostaDaExclusao = try? JSONDecoder().decode(RespostaDeExclusao.self, from: dados)
         let usavaApple = atual.usuario.provedores?.contains("apple") == true
-        limparSessao()
+        await limparSessao()
         return ResultadoDaExclusao(
             exigeRevogacaoManualApple: usavaApple
                 && respostaDaExclusao?.appleRevocation != "revoked")
@@ -490,9 +493,10 @@ actor Autenticacao {
         CofreDaConta.gravar(sessao)
     }
 
-    private func limparSessao() {
+    private func limparSessao() async {
         sessaoEmMemoria = nil
         CofreDaConta.apagar()
+        await reuso?.usarEspacoDoUsuario(nil)
     }
 }
 

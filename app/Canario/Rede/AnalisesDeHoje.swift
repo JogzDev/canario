@@ -150,12 +150,18 @@ public enum PreferenciaDaAnaliseVisual: String, Codable, Sendable {
 }
 
 public actor PreferenciasDaAnaliseVisual {
-    public static let shared = PreferenciasDaAnaliseVisual()
+    public static let shared = PreferenciasDaAnaliseVisual(arquivo: nil, reuso: .compartilhado)
 
     private let arquivo: URL?
     private var memoria: PreferenciaDaAnaliseVisual?
+    private let reuso: ReusoDaAnalise?
 
     public init(arquivo: URL? = nil) {
+        self.init(arquivo: arquivo, reuso: nil)
+    }
+
+    init(arquivo: URL?, reuso: ReusoDaAnalise?) {
+        self.reuso = reuso
         if let arquivo {
             self.arquivo = arquivo
         } else {
@@ -179,9 +185,12 @@ public actor PreferenciasDaAnaliseVisual {
         return valor
     }
 
-    public func definir(_ valor: PreferenciaDaAnaliseVisual) {
+    public func definir(_ valor: PreferenciaDaAnaliseVisual) async {
+        let mudou = valor != preferencia()
         memoria = valor
-        guard let arquivo, let dados = try? JSONEncoder().encode(valor) else { return }
-        try? dados.write(to: arquivo, options: .atomic)
+        if let arquivo, let dados = try? JSONEncoder().encode(valor) {
+            try? dados.write(to: arquivo, options: .atomic)
+        }
+        if mudou { await reuso?.limpar() }
     }
 }

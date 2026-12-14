@@ -19,7 +19,7 @@ let package = Package(
             path: "Canario",
             sources: ["Rede/AbasDoApp.swift", "Rede/EntradasDoMenu.swift",
                       "Rede/Idioma.swift",
-                      "Rede/AnalisesDeHoje.swift",
+                      "Rede/AnalisesDeHoje.swift", "Rede/ReusoDaAnalise.swift",
                       "Rede/Traducao.swift", "Rede/IconesDaTaxonomia.swift",
                       "Rede/Modelos.swift", "Rede/Supabase.swift",
                       "Rede/CorDaPeca.swift", "Rede/LeitorDeArquivo.swift",
