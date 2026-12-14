@@ -264,6 +264,64 @@ async function main() {
     await leitor.query('rollback');
     await leitor.end();
 
+    // P26: cron simulado apenas no cadastro. O comando roda em PostgreSQL
+    // real com o dono da tabela, inclusive o lock e o REINDEX.
+    const p26 = await readFile(path.join(MIGRATIONS,
+      '20261214003500_p26_manutencao_do_indice_de_oferta.sql'), 'utf8');
+    await admin.query(`
+      alter table cron.job add column username text default current_user,
+        add column database text default current_database(), add column command text,
+        add constraint tarefa_unica unique (username, jobname);
+      grant select, insert, update on cron.job to operador;
+      create function cron.schedule(text,text,text) returns bigint language sql as $$
+        insert into cron.job(jobid,jobname,schedule,command,active)
+          values (26,$1,$2,$3,true) on conflict(username,jobname) do update
+          set schedule=excluded.schedule, command=excluded.command returning jobid
+      $$;
+      create function cron.alter_job(bigint, active boolean) returns void language sql as $$
+        update cron.job set active=$2 where jobid=$1
+      $$;`);
+    const instalar = p26.replace("current_user <> 'postgres'", "current_user <> 'operador'");
+    await op.query(instalar);
+    await op.query('update cron.job set active=false where jobid=26');
+    await op.query(instalar);
+    const agendadas = (await op.query('select * from cron.job where jobid=26')).rows;
+    conferir(agendadas.length === 1 && agendadas[0].active
+      && agendadas[0].schedule === '7 5 * * *', 'P26 instala uma vez e reativa');
+    const comando = agendadas[0].command;
+    const reduzido = comando.replace('antes < 8000000', 'antes < 1');
+    const indiceOferta = 'public.estado_produtos_oferta_recente';
+    const ofertaAntes = await tamanhoRelacao(indiceOferta);
+    const assinaturaOferta = async () => (await op.query(`
+      select md5(string_agg(t::text, ',' order by produto_id)) h
+      from public.estado_dos_produtos t`)).rows[0].h;
+    const hashOferta = await assinaturaOferta();
+    await op.query(comando);
+    conferir(await tamanhoRelacao(indiceOferta) === ofertaAntes, 'P26 ignora índice pequeno');
+    await op.query("insert into motor_execucoes(status) values ('queued')");
+    await op.query(reduzido);
+    conferir(await tamanhoRelacao(indiceOferta) === ofertaAntes, 'P26 respeita fila do motor');
+    await op.query("delete from motor_execucoes where status='queued'");
+    await admin.query('begin; select 1 from estado_dos_produtos limit 1');
+    try { await op.query(reduzido); } finally { await admin.query('rollback'); }
+    conferir(await tamanhoRelacao(indiceOferta) === ofertaAntes, 'P26 não espera por leitor');
+    let rejeitou = false;
+    try { await op.query(reduzido.replace('900000000', '1')); }
+    catch (e) { rejeitou = /sem margem/.test(e.message); }
+    conferir(rejeitou && await tamanhoRelacao(indiceOferta) === ofertaAntes,
+      'P26 mutação do limite de disco impede a reconstrução');
+    await op.query('begin');
+    try {
+      await op.query(reduzido);
+      conferir(await tamanhoRelacaoNaSessao() < ofertaAntes && await assinaturaOferta() === hashOferta,
+        'P26 encolhe o índice sem mudar o conteúdo');
+      await op.query(reduzido); // se tentar reconstruir outra vez, o teste de ganho aborta
+      async function tamanhoRelacaoNaSessao() {
+        return Number((await op.query('select pg_relation_size($1::regclass) n',
+          [indiceOferta])).rows[0].n);
+      }
+    } finally { await op.query('rollback'); }
+
     // As ações de verdade: cada alvo encolhe e nenhuma linha some.
     const casos = [
       ['20_reindex_estado_produtos_oferta_recente.sql', 'public.estado_produtos_oferta_recente', 'public.estado_dos_produtos'],
