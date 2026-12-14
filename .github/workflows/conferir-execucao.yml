@@ -1,0 +1,79 @@
+name: Conferir publicação de uma coleta
+run-name: Conferir coleta ${{ inputs.execucao }} de ${{ inputs.dia }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      execucao:
+        description: Número da execução do pipeline diário
+        type: string
+        required: true
+      dia:
+        description: Data operacional em Brasília (AAAA-MM-DD)
+        type: string
+        required: true
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: conferir-publicacao-${{ inputs.execucao }}
+  cancel-in-progress: false
+
+jobs:
+  conferir:
+    runs-on: ubuntu-latest
+    timeout-minutes: 175
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/python-mac
+      - name: Aguardar a coleta existente sem repetir pedidos
+        id: coleta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXECUCAO: ${{ inputs.execucao }}
+          DIA: ${{ inputs.dia }}
+        run: |
+          set -euo pipefail
+          [[ "$EXECUCAO" =~ ^[0-9]+$ && "$DIA" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]
+          for tentativa in {1..150}; do
+            if info=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$EXECUCAO"); then
+              [[ "$(jq -r .path <<< "$info")" == '.github/workflows/pipeline-diario.yml' ]]
+              [[ "$(jq -r .head_branch <<< "$info")" == main ]]
+              if [[ "$(jq -r .status <<< "$info")" == completed ]]; then
+                break
+              fi
+            fi
+            sleep 60
+          done
+          [[ -n "$info" ]]
+          resultado=$(jq -r '.conclusion // "pendente"' <<< "$info")
+          echo "resultado=$resultado" >> "$GITHUB_OUTPUT"
+          echo "### [Coleta de $DIA](https://github.com/$GITHUB_REPOSITORY/actions/runs/$EXECUCAO) · $resultado" >> "$GITHUB_STEP_SUMMARY"
+      - name: Conferir a API do aplicativo e a cobertura das marcas
+        if: always() && steps.coleta.outputs.resultado != ''
+        env:
+          DIA: ${{ inputs.dia }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: "$PY coletor/conferir_publicacao.py"
+      - name: Conferir isolamento internacional
+        if: always() && steps.coleta.outputs.resultado != ''
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          SEGMENTO_VERIFICADO: direcao_intl
+        run: |
+          if "$PY" coletor/verificar_isolamento_segmento.py; then
+            echo "Isolamento internacional confirmado." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Não foi possível confirmar o isolamento internacional." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+      - name: Exigir sucesso da execução original
+        if: always() && steps.coleta.outputs.resultado != 'success'
+        run: exit 1

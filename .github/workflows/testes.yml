@@ -44,6 +44,8 @@ jobs:
         run: "$PY coletor/teste_publicacao_motor.py"
       - name: Portao operacional de saude
         run: "$PY coletor/teste_saude.py"
+      - name: Diagnóstico de publicação
+        run: "$PY coletor/teste_conferir_publicacao.py"
       - name: Portao de capacidade do banco
         run: "$PY coletor/teste_capacidade_banco.py"
       - name: Isolamento dos paineis por segmento
