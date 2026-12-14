@@ -127,6 +127,27 @@ def teste_lote_salvo():
     assert par["barra no app"] == (27, 17, 20, 6, 3)
 
 
+def teste_variantes_salvas():
+    pasta = BASE / "resultados/2026-12-14"
+    controle = ler_jsonl(pasta / "conferencia.jsonl")
+    ids = {r["id"] for r in controle}
+    gabarito = json.loads((BASE / "gabarito.json").read_text(encoding="utf-8"))
+    amostra = {i: gabarito[i] for i in ids}
+    for modo, versao in (("consenso", "apple-foco-v4"), ("conciliar", "apple-foco-v5")):
+        grupo = ler_jsonl(pasta / (modo + ".jsonl"))
+        assert {r["modelo"] for r in grupo} == {versao}
+        for linha in grupo:
+            assert set(linha) <= {"id", "modelo", "resposta", "segundos", "barraAnterior",
+                                   "conferiuBarra", "estampaAnterior", "conferiuEstampa"}
+            assert set(linha["resposta"]) == {"garment_structure", "pattern", "length", "colors"}
+        originais = {r["id"]: r["resposta"] for r in antes_do_desempate(grupo)}
+        assert originais == {r["id"]: r["resposta"] for r in controle}
+        saldo = confrontar(amostra, controle, grupo)
+        assert saldo["categoria"][3:] == saldo["cor"][3:] == (0, 0)
+        assert saldo["estampa"][2] >= saldo["estampa"][1]
+        assert saldo["barra no app"][2] >= saldo["barra no app"][1]
+
+
 if __name__ == "__main__":
     teste_pareamento()
     teste_selecao()
@@ -134,4 +155,5 @@ if __name__ == "__main__":
     teste_desempate()
     teste_lote_estampas()
     teste_lote_salvo()
+    teste_variantes_salvas()
     print("Pareamento, recorte do formulário, conflitos e validação externa conferidos.")
