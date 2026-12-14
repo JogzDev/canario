@@ -419,3 +419,27 @@ completos. A aplicação não precisa conhecer os códigos.
 O laboratório de significado executa as sete funções de escrita, o caminho
 do coletor, a leitura anônima, a troca de regras e três mutações. O laboratório
 de capacidade testa a manutenção nas relações físicas.
+
+## P30 · Arquivo privado de observações
+
+A coleta diária executa o arquivo em paralelo às visitas. O fluxo manual
+`arquivo-observacoes.yml` repete apenas a conferência do arquivo. Cada dia
+com 18 dias ou mais gera um objeto gzip em `canario-observacoes`, privado,
+com data e SHA-256 dos bytes JSONL no nome. Nenhuma foto ou dado de conta
+entra nesses arquivos. Não há artefato, amostra nem saída bruta no GitHub.
+
+A cada execução o código baixa inclusive os dias já arquivados que ainda
+estão na tabela, confere a assinatura e interpreta os registros novamente
+com os tipos reais de `snapshots` no PostgreSQL. Uma divergência falha o
+job e entra no incidente do pipeline. A rotina não modifica a retenção de
+21 dias. Um erro não impede as outras etapas da coleta. Acima de 800 MB
+de arquivos no projeto, o envio de novas cópias para antes de consumir a
+reserva de espaço. A cota da organização pode incluir outros projetos.
+
+Para recuperar um lote, use o objeto privado da data e confira o SHA-256
+do conteúdo descompactado, incluindo a quebra de linha final. Cada linha
+é um registro JSON em UTC. Carregue primeiro numa base isolada com a
+estrutura correspondente à versão do arquivo, pela ordem de id, usando
+`json_populate_record(null::public.snapshots, linha)`. Confira a assinatura
+da nova exportação antes de considerar restauração de produção. O fluxo
+diário nunca faz INSERT de volta na tabela.
