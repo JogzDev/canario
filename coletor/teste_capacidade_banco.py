@@ -4,11 +4,15 @@ import glob
 import os
 
 from verificar_capacidade_banco import (OVERHEAD_MINIMO_MEDIDO,
-                                        avaliar_capacidade,
+                                        avaliar_capacidade, faixa,
                                         ler_teto_de_observacao, ler_uso)
 
 
 def main():
+    assert [faixa(n) for n in (350_000_000, 350_000_001, 375_000_000,
+                               425_000_000, 449_999_999, 450_000_000, 480_000_000)] == [
+        "normal", "preventiva", "arquivamento prioritário", "incidente", "incidente",
+        "perigo", "bloqueio"]
     casos = [
         (424_999_999, "ok"),
         (425_000_000, "aviso"),

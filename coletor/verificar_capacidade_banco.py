@@ -47,6 +47,20 @@ CRITICO = 0.96
 OVERHEAD_MINIMO_MEDIDO = 15_273_634
 
 
+def faixa(usados):
+    if usados >= 480_000_000:
+        return "bloqueio"
+    if usados >= 450_000_000:
+        return "perigo"
+    if usados >= 425_000_000:
+        return "incidente"
+    if usados >= 375_000_000:
+        return "arquivamento prioritário"
+    if usados > 350_000_000:
+        return "preventiva"
+    return "normal"
+
+
 def avaliar_capacidade(bytes_usados, limite=LIMITE_FREE):
     if not isinstance(bytes_usados, int) or bytes_usados < 0:
         raise ValueError("tamanho do banco invalido")
@@ -114,17 +128,23 @@ def main():
                     fracao * 100, cota, limite, max(0, livres), principal,
                     overhead, " (overhead ESTIMADO pelo piso de 18/09: o banco "
                     "ainda nao tem a P21)" if estimado else ""))
+    mensagem += " Faixa de operação = {}.".format(faixa(cota))
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as resumo:
+            print("- " + mensagem, file=resumo)
     if estado == "critico":
         print("::error title=Capacidade critica::" + mensagem)
         print("Coleta bloqueada antes de novas escritas.", file=sys.stderr)
         return 1
+    if faixa(cota) == "perigo":
+        print("::warning title=Perigo a partir de 450 MB::" + mensagem)
     if (teto_observacao is not None and
             fracao * 100 > teto_observacao):
         print("::error title=Capacidade acima da observacao::" + mensagem)
         print("A capacidade passou do teto pós-pipeline de {:.1f}%.".format(
             teto_observacao), file=sys.stderr)
         return 1
-    if estado == "aviso":
+    if estado == "aviso" and faixa(cota) != "perigo":
         print("::warning title=Capacidade do banco::" + mensagem)
     else:
         print(mensagem)
