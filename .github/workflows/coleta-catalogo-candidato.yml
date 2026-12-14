@@ -1,18 +1,13 @@
 name: Coleta do catalogo candidato brasileiro
 
-# Amplia o universo de similares sem alterar a coorte estatistica congelada.
-# Cada perna reutiliza o mesmo portao de capacidade das coletas regulares.
+# Separada do painel. Um erro das candidatas não muda o resultado do painel.
 on:
+  workflow_run:
+    workflows: ["Pipeline diario (coletas, motor e saude)"]
+    branches: [main]
+    types: [completed]
   schedule:
-    # Todo dia, 08:35 BRT, depois do pipeline diario (03:17 BRT).
-    #
-    # Era segunda e quinta ate 23/09/2026. Diario porque o JP decidiu promover
-    # as 13 candidatas ao painel medido, e a promocao precisa de duas coisas
-    # que duas coletas por semana nao dao: a trava de publicacao (A60) exige
-    # toda marca do painel vista todo dia, e a curva e a serie precisam de
-    # historico diario antes da virada, senao a marca entra com janela vazia e
-    # o salto no share parece mercado. Enquanto for candidata, nada disso toca
-    # o painel. Custo medido no primeiro ciclo: ver PENDENCIAS.md.
+    # Reserva às 08h35 de Brasília. A saúde do dia evita repetir as visitas.
     - cron: '35 11 * * *'
   workflow_dispatch:
     inputs:
@@ -25,48 +20,111 @@ on:
           - shopify
         default: vtex
       marca:
-        description: 'Marca exata (vazio = todas da plataforma)'
+        description: 'Marca exata para recuperar uma falha (vazio = apenas ausentes)'
         required: false
         default: ''
 
 permissions:
   contents: read
 
+concurrency:
+  group: catalogo-candidato-br
+  cancel-in-progress: false
+
 jobs:
+  preparar:
+    if: >-
+      ${{ github.ref == 'refs/heads/main' &&
+          (github.event_name != 'workflow_run' ||
+           (github.event.workflow_run.conclusion == 'success' &&
+            github.event.workflow_run.event == 'workflow_dispatch' &&
+            github.event.workflow_run.head_branch == 'main' &&
+            github.event.workflow_run.head_repository.full_name == github.repository)) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      dia: ${{ steps.plano.outputs.dia }}
+      vtex: ${{ steps.plano.outputs.vtex }}
+      shopify: ${{ steps.plano.outputs.shopify }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/python-mac
+      - name: Conferir painel, capacidade e plataformas sem tentativa
+        id: plano
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          PLATAFORMA: ${{ inputs.plataforma }}
+          MARCA: ${{ inputs.marca }}
+        run: "$PY coletor/catalogo_candidato.py planejar"
+
   vtex:
-    if: ${{ github.event_name == 'schedule' || inputs.plataforma == 'vtex' }}
+    needs: preparar
+    if: ${{ needs.preparar.outputs.vtex == 'true' }}
     uses: ./.github/workflows/coleta.yml
     with:
       segmento: catalogo_candidato_br
       marca: ${{ inputs.marca }}
+      data_operacional: ${{ needs.preparar.outputs.dia }}
       pente_fino: false
     secrets: inherit
 
   shopify:
-    if: ${{ github.event_name == 'schedule' || inputs.plataforma == 'shopify' }}
+    needs: [preparar, vtex]
+    if: >-
+      ${{ !cancelled() && needs.preparar.result == 'success' &&
+          needs.preparar.outputs.shopify == 'true' }}
     uses: ./.github/workflows/coleta-shopify.yml
     with:
       plataforma: shopify
       segmento: catalogo_candidato_br
       marca: ${{ inputs.marca }}
+      data_operacional: ${{ needs.preparar.outputs.dia }}
       verificar_isolamento: false
     secrets: inherit
 
+  cobertura:
+    needs: [preparar, vtex, shopify]
+    if: ${{ !cancelled() && needs.preparar.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      publicar: ${{ steps.portao.outputs.publicar }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/python-mac
+      - name: Conferir cobertura antes de chamar o motor
+        id: portao
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          DIA: ${{ needs.preparar.outputs.dia }}
+        run: "$PY coletor/catalogo_candidato.py antes"
+
   publicar:
-    needs: [vtex, shopify]
-    if: ${{ always() && (needs.vtex.result == 'success' || needs.shopify.result == 'success') }}
+    needs: cobertura
+    if: ${{ !cancelled() && needs.cobertura.result == 'success' && needs.cobertura.outputs.publicar == 'true' }}
     uses: ./.github/workflows/motor.yml
     secrets: inherit
 
   verificar:
-    needs: publicar
+    needs: [preparar, cobertura, publicar]
+    if: ${{ !cancelled() && needs.preparar.result == 'success' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/python-mac
-      - name: Provar isolamento depois da publicação
+      - name: Provar isolamento mesmo se a cobertura estiver incompleta
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
           SEGMENTO_VERIFICADO: catalogo_candidato_br
         run: "$PY coletor/verificar_isolamento_segmento.py"
+      - name: Comprovar a data e as marcas efetivamente publicadas
+        if: ${{ !cancelled() }}
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          DIA: ${{ needs.preparar.outputs.dia }}
+        run: "$PY coletor/catalogo_candidato.py depois"

@@ -161,6 +161,19 @@ def checar_orquestracao(workflows):
         falhar("coleta-catalogo-candidato.yml",
                "catalogo candidato sem manutencao recorrente")
     jobs_candidatos = candidatos.get("jobs", {})
+    encadeado = gatilhos_candidatos.get("workflow_run", {})
+    principal = workflows.get("pipeline-diario.yml", {}).get("name")
+    preparar = jobs_candidatos.get("preparar", {})
+    condicao = preparar.get("if", "")
+    if (not principal or encadeado.get("workflows") != [principal]
+            or encadeado.get("branches") != ["main"] or encadeado.get("types") != ["completed"]
+            or "github.event.workflow_run.conclusion == 'success'" not in condicao
+            or "head_repository.full_name == github.repository" not in condicao
+            or "catalogo_candidato.py planejar" not in str(preparar.get("steps"))
+            or grupo_de_concorrencia(candidatos) != "catalogo-candidato-br"):
+        falhar("coleta-catalogo-candidato.yml", "gatilho ou reserva das candidatas sem proteção")
+    if set(jobs_candidatos.get("shopify", {}).get("needs", [])) != {"preparar", "vtex"}:
+        falhar("coleta-catalogo-candidato.yml", "as duas plataformas devem rodar em série")
     for job, reutilizavel in (("vtex", individuais["coleta.yml"]),
                               ("shopify", individuais["coleta-shopify.yml"])):
         definicao = jobs_candidatos.get(job, {})
@@ -169,7 +182,8 @@ def checar_orquestracao(workflows):
                 "catalogo_candidato_br"):
             falhar("coleta-catalogo-candidato.yml",
                    "catalogo candidato {} nao esta isolado".format(job))
-        if "github.event_name == 'schedule'" not in str(definicao.get("if", "")):
+        if ("needs.preparar.outputs." + job not in str(definicao.get("if", ""))
+                or "needs.preparar.outputs.dia" not in str(definicao.get("with", {}).get("data_operacional"))):
             falhar("coleta-catalogo-candidato.yml",
                    "catalogo candidato {} nao roda na agenda".format(job))
         if job == "vtex" and definicao.get("with", {}).get("pente_fino") is not False:
@@ -181,11 +195,15 @@ def checar_orquestracao(workflows):
                    "catalogo candidato verifica antes do motor")
     publicacao_candidatos = jobs_candidatos.get("publicar", {})
     if (publicacao_candidatos.get("uses") != individuais["motor.yml"] or
-            set(publicacao_candidatos.get("needs", [])) != {"vtex", "shopify"}):
+            publicacao_candidatos.get("needs") != "cobertura" or
+            "needs.cobertura.outputs.publicar" not in publicacao_candidatos.get("if", "") or
+            set(jobs_candidatos.get("cobertura", {}).get("needs", [])) != {"preparar", "vtex", "shopify"} or
+            "catalogo_candidato.py antes" not in str(jobs_candidatos.get("cobertura", {}).get("steps"))):
         falhar("coleta-catalogo-candidato.yml",
                "catalogo candidato nao publica o motor depois das coletas")
     verificacao_candidatos = jobs_candidatos.get("verificar", {})
-    if (verificacao_candidatos.get("needs") != "publicar" or
+    if (set(verificacao_candidatos.get("needs", [])) != {"preparar", "cobertura", "publicar"} or
+            "catalogo_candidato.py depois" not in str(verificacao_candidatos.get("steps")) or
             "verificar_isolamento_segmento.py" not in str(
                 verificacao_candidatos.get("steps", []))):
         falhar("coleta-catalogo-candidato.yml",

@@ -50,6 +50,8 @@ jobs:
         run: "$PY coletor/teste_saude.py"
       - name: Diagnóstico de publicação
         run: "$PY coletor/teste_conferir_publicacao.py"
+      - name: Recuperação e publicação do catálogo candidato
+        run: "$PY coletor/teste_catalogo_candidato.py"
       - name: Portao de capacidade do banco
         run: "$PY coletor/teste_capacidade_banco.py"
       - name: Isolamento dos paineis por segmento

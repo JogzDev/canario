@@ -2193,11 +2193,19 @@ def main():
         marcas = [m for m in marcas if m["nome"].lower() == filtro.lower()]
     if plataformas:
         marcas = [m for m in marcas if (m["plataforma"] or "").lower() in plataformas]
+    hoje = data_operacional()
+    if segmento == "catalogo_candidato_br":
+        # A agenda de reserva pode chegar durante ou depois da execução normal.
+        # O workflow já obteve a trava compartilhada quando fazemos esta leitura.
+        from catalogo_candidato import pendentes
+        marcas = pendentes(marcas, hoje.isoformat(), individual=bool(filtro))
+        if not marcas:
+            print("Candidatas da plataforma já conferidas no dia.", file=sys.stderr)
+            return 0
     print("Marcas a coletar: {} no segmento {}{}".format(
         len(marcas), segmento,
         " (filtro: {})".format(filtro) if filtro else ""), file=sys.stderr)
 
-    hoje = data_operacional()
     metricas = []
     cache_deps = _carregar_cache_departamentos()
     conhecidas = sum(1 for k in cache_deps if not k.startswith("_"))
