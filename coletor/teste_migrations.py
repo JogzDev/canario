@@ -492,6 +492,10 @@ def main():
 
     _, motor = ultima_definicao(
         arquivos, "create or replace function public.computar_motor")
+    for trecho in ("observado_em < current_date - 21", "if retomada and not exists",
+                   "vencidos := public.podar_snapshots(21)", "r_snapshots_removidos + vencidos"):
+        if trecho not in motor:
+            return falhar("retomada apos pausa longa perdeu " + trecho)
     passos_motor = [
         "r_eventos := public.computar_eventos()",
         "r_varejo := public.computar_serie_varejo()",

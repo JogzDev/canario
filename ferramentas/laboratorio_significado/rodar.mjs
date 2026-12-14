@@ -399,6 +399,21 @@ async function main() {
     }
     await aplicar(path.join(REPOSITORIO, A69));
     await aplicar(path.join(AQUI, 'assercoes_a69.sql'));
+    const caminhoA70 = path.join(REPOSITORIO,
+      'supabase/migrations/20261214003800_a70_retomada_sem_eventos_falsos.sql');
+    const a70 = await readFile(caminhoA70, 'utf8');
+    const provas = path.join(AQUI, 'assercoes_a70.sql');
+    for (const [nome, trecho, troca] of [
+      ['cobertura', 'if retomada and not exists', 'if false and not exists'],
+      ['eventos', 'vencidos := public.podar_snapshots(21);', 'vencidos := 0;'],
+      ['denominador', 'perform public.computar_sortimento_diario();', 'null;'],
+    ]) {
+      const motivo = await exigirReprovacao('A70 ' + nome, a70.replace(trecho, troca),
+        await readFile(provas, 'utf8'));
+      console.log(`ok mutação A70 reprovada (${nome}): ${motivo}`);
+    }
+    await aplicar(caminhoA70);
+    await aplicar(provas);
     // A consulta de capacidade/cobertura também precisa executar de verdade.
     // READ ONLY torna uma escrita acidental uma falha do laboratório.
     const diagnostico = await readFile(path.join(REPOSITORIO,
