@@ -64,6 +64,8 @@ jobs:
         run: "$PY coletor/teste_nuvemshop.py"
       - name: Benchmark de foto le o contrato do app
         run: "$PY ferramentas/benchmark_foto/teste_contrato.py"
+      - name: Custo e qualidade de foto com respostas salvas
+        run: "$PY ferramentas/benchmark_foto/teste_sem_creditos.py"
       - name: Leitura especifica recusa frase sem prova
         run: npx -y deno@2.9.6 test supabase/functions/ler-peca/leitura_test.ts
       - name: Planejamento diario do Google Trends
