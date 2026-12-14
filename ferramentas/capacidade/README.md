@@ -393,3 +393,29 @@ retomar a coleta. Nunca no meio de um passo, nunca durante um dump.
    motor continuam verdes — eles não dependem da senha, e essa conferência
    prova isso.
 5. **Registrar** a data da rotação no `ESTADO.md`. Só a data.
+
+## Dezembro de 2026 · P27 a P29
+
+As consultas de inventário e manutenção agora medem as tabelas físicas com
+sufixo `_dados`. Use a revisão anterior do roteiro em bancos anteriores à P29.
+As leituras de negócio continuam pelos mesmos nomes e com os documentos
+completos. A aplicação não precisa conhecer os códigos.
+
+1. Atualize o coletor primeiro. Enquanto falta a RPC, o erro PGRST202 permite
+   escrever pelo caminho antigo. Uma falha de rede ou permissão não dá essa
+   autorização.
+2. Aplique P27 e P28 sem motor ativo. Aplique P29 somente quando não houver
+   mais escritores antigos de séries. Cada etapa é transacional. Se uma
+   assinatura divergir, revise o corpo alterado antes de prosseguir.
+3. Para converter o histórico, trate uma tabela por vez, medindo cota e WAL.
+   Compare todas as colunas por id pela vista antes e depois da conversão. O
+   gatilho processa os registros com código nulo ao atualizar o próprio campo
+   de metadados. O preenchimento e a recuperação de espaço físico são etapas
+   separadas da troca de estrutura.
+4. Um código publicado nunca muda de significado. Para evoluir uma regra,
+   adicione outro código e amplie a lista da tabela. Um JSON novo ou com
+   campos em outra ordem nos arrays fica íntegro mesmo sem um código próprio.
+
+O laboratório de significado executa as sete funções de escrita, o caminho
+do coletor, a leitura anônima, a troca de regras e três mutações. O laboratório
+de capacidade testa a manutenção nas relações físicas.

@@ -57,6 +57,24 @@ def main():
         print("FALHOU: P26 só pode reconstruir o índice de oferta")
         return 1
 
+    for sufixo, tabelas in [("p28", ("eventos", "curva_tamanhos", "indices_semanais")),
+                             ("p29", ("series_semanais",))]:
+        caminho, = [a for a in arquivos if "_{}_".format(sufixo) in a]
+        with open(caminho, encoding="utf-8") as arquivo:
+            sql = arquivo.read().lower()
+        for tabela in tabelas:
+            for guarda in ("create view public.{} with (security_invoker=true)".format(tabela),
+                           "on public.{}_dados".format(tabela),
+                           "access exclusive mode nowait", "md5(prosrc)",
+                           "public._padrao_mercado(padrao_id) ||", "pg_try_advisory_xact_lock"):
+                if guarda not in sql:
+                    return falhar("{} perdeu {}".format(sufixo, guarda))
+    for guarda in ("revoke all on function public._gravar_series_semanais(jsonb) from public, anon, authenticated",
+                   "grant execute on function public._gravar_series_semanais(jsonb) to service_role",
+                   "padrao_id = excluded.padrao_id", "padrao_id = null, meta = n.meta"):
+        if guarda not in sql:
+            return falhar("P29 perdeu " + guarda)
+
     _, cluster = ultima_definicao(
         arquivos, "create or replace function public.indice_do_cluster")
     exigencias_cluster = [

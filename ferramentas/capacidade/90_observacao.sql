@@ -22,17 +22,17 @@ end $$;
 -- O que cada frente cresceu. Compare com a saida do dia anterior.
 select now() as medido_em,
        (select sum(pg_database_size(oid)) from pg_database)::bigint as cota_bytes,
-       pg_total_relation_size('public.series_semanais') as series_semanais,
+       pg_total_relation_size('public.series_semanais_dados') as series_semanais,
        pg_total_relation_size('public.snapshots') as snapshots,
        pg_total_relation_size('public.produtos') as produtos,
        pg_total_relation_size('public.artigos') as artigos,
-       pg_total_relation_size('public.indices_semanais') as indices_semanais,
+       pg_total_relation_size('public.indices_semanais_dados') as indices_semanais,
        pg_total_relation_size('cron.job_run_details') as log_do_cron,
        (select count(*) from public.snapshots) as linhas_de_snapshots,
        (select n_tup_upd from pg_stat_all_tables
-         where relid = 'public.series_semanais'::regclass) as updates_acumulados_series,
+         where relid = 'public.series_semanais_dados'::regclass) as updates_acumulados_series,
        (select n_tup_upd from pg_stat_all_tables
-         where relid = 'public.indices_semanais'::regclass) as updates_acumulados_indices,
+         where relid = 'public.indices_semanais_dados'::regclass) as updates_acumulados_indices,
        (select count(*) from cron.job_run_details) as linhas_do_log,
        (select count(distinct data) from public.sortimento_diario) as dias_de_denominador,
        (select max(data) from public.sortimento_diario) as ultimo_denominador,

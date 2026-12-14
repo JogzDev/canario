@@ -19,7 +19,9 @@ TIMEOUT = 30
 
 
 class SupabaseErro(Exception):
-    pass
+    def __init__(self, mensagem, codigo=None):
+        super().__init__(mensagem)
+        self.codigo = codigo
 
 
 def configurado():
@@ -62,8 +64,13 @@ def _requisicao(metodo, caminho, corpo=None, prefer=None, params="",
             detalhe = e.read().decode("utf-8", "replace") if e.fp else ""
             # 4xx nao melhora com retry (erro de schema/permissao): falha logo.
             if 400 <= e.code < 500:
+                try:
+                    resposta = json.loads(detalhe)
+                except ValueError:
+                    resposta = None
+                codigo = resposta.get("code") if isinstance(resposta, dict) else None
                 raise SupabaseErro("{} {} -> HTTP {}: {}".format(
-                    metodo, caminho, e.code, detalhe[:300]))
+                    metodo, caminho, e.code, detalhe[:300]), codigo)
             ultimo_erro = "HTTP {}: {}".format(e.code, detalhe[:200])
         except Exception as e:
             ultimo_erro = "{}: {}".format(type(e).__name__, e)
@@ -90,6 +97,17 @@ def upsert(tabela, linhas, on_conflict, retornar=False):
     """Insere ou atualiza em lote, resolvendo por on_conflict."""
     if not linhas:
         return []
+    if (tabela == "series_semanais" and not retornar
+            and on_conflict == "termo_id,segmento,fonte,semana"):
+        # P29 mantém a leitura na vista. ON CONFLICT roda na tabela via RPC.
+        try:
+            rpc("_gravar_series_semanais", {"linhas": linhas})
+            return []
+        except SupabaseErro as erro:
+            # Durante a implantação o banco anterior ainda não tem a RPC.
+            # Jamais enviar de novo por outro caminho após timeout ou erro SQL.
+            if erro.codigo != "PGRST202":
+                raise
     prefer = "resolution=merge-duplicates," + ("return=representation" if retornar else "return=minimal")
     params = "?on_conflict={}".format(on_conflict)
     _, dados = _requisicao("POST", tabela, corpo=linhas, prefer=prefer, params=params)

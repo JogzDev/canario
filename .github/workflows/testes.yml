@@ -38,6 +38,8 @@ jobs:
         run: "$PY coletor/teste_populacao.py"
       - name: Materializacao nao apaga estado medido
         run: "$PY coletor/teste_materializacao.py"
+      - name: Escrita das séries durante a transição do banco
+        run: "$PY coletor/teste_gravar_series.py"
       - name: Estado final das migrations
         run: "$PY coletor/teste_migrations.py"
       - name: Publicacao atomica do motor
