@@ -57,6 +57,19 @@ def main():
         print("FALHOU: P26 só pode reconstruir o índice de oferta")
         return 1
 
+    a72, = [a for a in arquivos if "_a72_" in a]
+    with open(a72, encoding="utf-8") as arquivo:
+        troca = arquivo.read().lower()
+    for guarda in ("date '2026-12-14'", "m.nome = 'iorane'", "m.dominio = 'www.iorane.com.br'",
+                   "m.segmento = 'catalogo_candidato_br'", "m.ativa is true",
+                   "pg_try_advisory_xact_lock", "status in ('queued', 'running')",
+                   "e.ultimo_avistamento_em >= corte", "p.primeiro_avistamento >= corte",
+                   "insert into public.trocas_de_catalogo", "values (alvo, corte, 'vtex', 'shopify'"):
+        if guarda not in troca:
+            return falhar("A72 perdeu a proteção " + guarda)
+    if any(acao in troca for acao in ("update public.", "delete from", "truncate ", "drop ", "grant ")):
+        return falhar("A72 deve apenas registrar a troca da Iorane")
+
     arquivo31, = [a for a in arquivos if "_p31_" in a]
     with open(arquivo31, encoding="utf-8") as arquivo:
         espaco = arquivo.read().lower()

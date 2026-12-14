@@ -58,6 +58,8 @@ jobs:
         run: "$PY coletor/teste_isolamento_segmento.py"
       - name: Paginacao VTEX sem perda por empate de preco
         run: "$PY coletor/teste_paginacao_vtex.py"
+      - name: Troca da Iorane sem base parcial
+        run: "$PY coletor/teste_iorane.py"
       - name: Presenca e oferta observadas no varejo
         run: "$PY coletor/teste_oferta_varejo.py"
       - name: Fallback publico da Animale por sitemap

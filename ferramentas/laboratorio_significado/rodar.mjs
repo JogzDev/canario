@@ -499,6 +499,22 @@ async function main() {
     }
     await aplicar(a71);
     await aplicar(testesVigia);
+    await aplicar(path.join(AQUI, 'fixture_a72.sql'));
+    const a72 = path.join(REPOSITORIO, mig('20261214174500_a72_troca_de_catalogo_iorane'));
+    const iorane = await readFile(a72, 'utf8');
+    const provasIorane = path.join(AQUI, 'assercoes_a72.sql');
+    for (const [nome, trecho, troca] of [
+      ['data', "date '2026-12-14'", "date '2026-12-15'"],
+      ['sentido', "corte, 'vtex', 'shopify'", "corte, 'shopify', 'vtex'"],
+    ]) {
+      const erro = await exigirReprovacao(nome, iorane.replace(trecho, troca),
+        await readFile(provasIorane, 'utf8'));
+      console.log('ok mutação A72 reprovada (' + nome + '): ' + erro);
+    }
+    await aplicar(a72);
+    // Repetir o SQL sem duplicar a versão no histórico de migrations.
+    await cliente.query(iorane);
+    await aplicar(provasIorane);
     console.log('LABORATORIO VERDE');
   } finally {
     await encerrar();

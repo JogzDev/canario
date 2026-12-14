@@ -1346,6 +1346,34 @@ def shopify_todos(dominio, estado):
             return
 
 
+def _catalogo_shopify(marca, hoje, estado):
+    dominio = marca["dominio"]
+    if marca["nome"] != "Iorane":
+        yield from shopify_todos(dominio, estado)
+        return
+
+    # A materialização do CSV pode chegar antes da migration. Só coletar
+    # os novos IDs após a proteção contra saídas e novidades artificiais.
+    trocas = supabase_rest.selecionar(
+        "trocas_de_catalogo",
+        "?select=em&marca_id=eq.{}&de=eq.vtex&para=eq.shopify&em=eq.2026-12-14"
+        .format(int(marca["id"])))
+    if len(trocas) != 1 or hoje < date.fromisoformat(trocas[0]["em"]):
+        estado["erro"] = "Iorane sem troca de catálogo confirmada na A72"
+        return
+
+    # Evitar que o primeiro lote vire a base de comparação se uma das
+    # páginas seguintes falhar. A gravação continua em lotes normais.
+    produtos = list(shopify_todos(dominio, estado))
+    if estado["erro"]:
+        return
+    ids = {str(p.get("id") or "") for p in produtos}
+    if not produtos or "" in ids or len(ids) != len(produtos):
+        estado["erro"] = "Iorane com catálogo vazio ou identificadores inválidos"
+        return
+    yield from produtos
+
+
 def _posicao_do_tamanho(produto):
     """Qual das opcoes do produto e o TAMANHO.
 
@@ -1653,7 +1681,7 @@ def coletar_marca(marca, hoje, cache_deps):
                     "catalogo VTEX declarou zero em todas as categorias {}".format(
                         ", ".join(estado["categorias_vazias"])))
     elif plataforma == "shopify":
-        for p in shopify_todos(dominio, estado):
+        for p in _catalogo_shopify(marca, hoje, estado):
             d = shopify_extrair(p)
             if not d["id_externo"] or d["id_externo"] in vistos:
                 continue
