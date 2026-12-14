@@ -433,6 +433,34 @@ async function main() {
     } finally {
       await cliente.query('rollback');
     }
+    await aplicar(path.join(AQUI, 'fixture_p27.sql'));
+    const mig = nome => 'supabase/migrations/' + nome + '.sql';
+    for (const [arquivo, nome] of [
+      ['20260917201000_p22_series_sem_reescrita_identica', 'computar_serie_editorial'],
+      ['20260917201000_p22_series_sem_reescrita_identica', 'computar_z'],
+      ['20260917204000_p25_indices_sem_reescrita_identica', 'computar_indice'],
+      ['20260824203000_a29_editorial_feminino_reclassificavel', 'substituir_serie_editorial'],
+    ]) await cliente.query(await definicaoNaMigration(mig(arquivo), nome));
+    const compactar = [
+      '20261214014000_p27_dicionario_do_mercado',
+      '20261214014100_p28_eventos_curvas_e_indices',
+      '20261214014200_p29_series_sem_repetir_metadados',
+    ].map(nome => path.join(REPOSITORIO, mig(nome)));
+    const pacote = (await Promise.all(compactar.map(f => readFile(f, 'utf8')))).join('\n');
+    const testes = await readFile(path.join(AQUI, 'assercoes_p27.sql'), 'utf8');
+    for (const [nome, trecho, troca] of [
+      ['arrays', 'if (fixo || parte) = original then', 'if true then'],
+      ['eventos', 'public._padrao_mercado(padrao_id) || detalhe', 'detalhe'],
+      ['conflito', 'meta = excluded.meta, padrao_id = excluded.padrao_id', 'meta = excluded.meta'],
+    ]) {
+      const erro = await exigirReprovacao(nome, pacote.replace(trecho, troca), testes);
+      console.log('ok mutação P27–29 reprovada (' + nome + '): ' + erro);
+    }
+    await cliente.query('begin');
+    for (const arquivo of compactar) await aplicar(arquivo);
+    await cliente.query('commit');
+    await cliente.query(testes);
+    await aplicar(provas);
     console.log('LABORATORIO VERDE');
   } finally {
     await encerrar();

@@ -39,11 +39,11 @@ limit 20;
 -- com 2% de perda de encaixe na pagina. E estimativa com metodo declarado; a
 -- verdade e a medida depois de cada passo.
 with vivas as (
-  select 'public.series_semanais' as tabela, sum(pg_column_size(t.*) + 4) as bytes
-    from public.series_semanais t
+  select 'public.series_semanais_dados' as tabela, sum(pg_column_size(t.*) + 4) as bytes
+    from public.series_semanais_dados t
   union all select 'public.artigos', sum(pg_column_size(t.*) + 4) from public.artigos t
-  union all select 'public.indices_semanais', sum(pg_column_size(t.*) + 4)
-    from public.indices_semanais t
+  union all select 'public.indices_semanais_dados', sum(pg_column_size(t.*) + 4)
+    from public.indices_semanais_dados t
   union all select 'public.produtos', sum(pg_column_size(t.*) + 4) from public.produtos t
   union all select 'public.snapshots', sum(pg_column_size(t.*) + 4) from public.snapshots t
 )

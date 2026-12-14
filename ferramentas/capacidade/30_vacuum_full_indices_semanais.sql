@@ -1,9 +1,9 @@
 -- PASSO 30 · DEVOLVE ESPACO FISICO.
 --
 -- @espera_encolher
--- @alvo public.indices_semanais
+-- @alvo public.indices_semanais_dados
 --
--- Alvo exato: a tabela `public.indices_semanais`, o TOAST dela e os indices dela.
+-- Alvo exato: a tabela `public.indices_semanais_dados`, o TOAST dela e os indices dela.
 --
 -- O que faz: reescreve a tabela so com as linhas vivas, no fillfactor dela
 -- (70), e reconstroi os indices. Nenhuma linha e apagada ou alterada.
@@ -36,9 +36,9 @@ end $$;
 -- acao nao ficaria presa, mas entrar na fila ja atrasaria quem le.
 do $$ begin
   if exists (select 1 from pg_locks l
-              where l.relation = 'public.indices_semanais'::regclass
+              where l.relation = 'public.indices_semanais_dados'::regclass
                 and l.pid <> pg_backend_pid()) then
-    raise exception 'ABORTAR: outra sessao segura lock em public.indices_semanais';
+    raise exception 'ABORTAR: outra sessao segura lock em public.indices_semanais_dados';
   end if;
 end $$;
 
@@ -57,4 +57,4 @@ begin
 end $$;
 
 -- @acao
-vacuum full public.indices_semanais;
+vacuum full public.indices_semanais_dados;
