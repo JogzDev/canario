@@ -3,7 +3,7 @@
 O avaliador só usa arquivos locais. As imagens não entram no repositório.
 Fonte e atribuição https://github.com/cvdfoundation/fashionpedia
 """
-from collections import defaultdict
+from collections import Counter, defaultdict
 import json
 from pathlib import Path
 import sys
@@ -52,12 +52,30 @@ def selecionar(dados):
         }
 
 
-def preparar(anotacoes, imagens, pasta):
+def balancear(dados, por_faixa=30):
+    """Primeiras imagens elegíveis por ordem de anotação. Sem escolha por desempenho."""
+    elegiveis = {ident: (nome, foto) for ident, nome, foto in selecionar(dados)}
+    quantidades = Counter()
+    for numero in dict.fromkeys(a["image_id"] for a in dados["annotations"]):
+        chave = "fp-" + str(numero)
+        if chave not in elegiveis:
+            continue
+        nome, foto = elegiveis[chave]
+        tamanho = foto["comprimento"][0]
+        if quantidades[tamanho] < por_faixa:
+            quantidades[tamanho] += 1
+            yield "fpt-" + str(numero), nome, foto
+        if sum(quantidades.values()) == 3 * por_faixa:
+            return
+    raise ValueError("Amostra incompleta para a divisão por comprimento")
+
+
+def preparar(anotacoes, imagens, pasta, selecao=selecionar):
     pasta.mkdir(parents=True, exist_ok=False)
     fotos = []
     with zipfile.ZipFile(imagens) as arquivo:
         por_nome = {Path(n).name: n for n in arquivo.namelist()}
-        for ident, nome, _ in selecionar(anotacoes):
+        for ident, nome, _ in selecao(anotacoes):
             destino = pasta.resolve() / (ident + ".jpg")
             destino.write_bytes(arquivo.read(por_nome[nome]))
             fotos.append({"id": ident, "arquivo": str(destino)})
@@ -65,16 +83,19 @@ def preparar(anotacoes, imagens, pasta):
     print(len(fotos), "fotos selecionadas")
 
 
-def conferir(dados, controle, candidato):
-    from comparar_atributos import confrontar, mostrar
+def conferir(dados, controle, candidato, selecao=selecionar):
+    from comparar_atributos import confrontar, mostrar, antes_do_desempate
     from comparar import ler_jsonl
 
-    gabarito = {ident: g for ident, _, g in selecionar(dados)}
+    gabarito = {ident: g for ident, _, g in selecao(dados)}
     antes, depois = ler_jsonl(controle), ler_jsonl(candidato)
-    if {r["modelo"] for r in antes} != {"apple-foco-v1"} or {r["modelo"] for r in depois} != {"apple-foco-v3"}:
-        raise ValueError("Esperadas a versão simples e a versão com conferência, nessa ordem")
-    saldo = confrontar(gabarito, antes, depois)
-    mostrar("Fashionpedia, somente modelos locais", saldo)
+    versoes = {r["modelo"] for r in depois}
+    if {r["modelo"] for r in antes} != {"apple-foco-v1"} or versoes not in ({"apple-foco-v3"}, {"apple-foco-v4"}):
+        raise ValueError("Esperadas a versão simples e uma candidata local, nessa ordem")
+    mostrar("Fashionpedia, somente modelos locais", confrontar(gabarito, antes, depois))
+    if versoes == {"apple-foco-v4"}:
+        efeito = confrontar(gabarito, antes_do_desempate(depois), depois)
+        mostrar("Comprimento antes e depois do desempate", {"comprimento": efeito["comprimento"]})
     for nome, condicao in [
         ("Vestidos", lambda f: f["alvo"] == "vestido"),
         ("Saias", lambda f: f["alvo"] == "saia"),
@@ -90,10 +111,13 @@ def conferir(dados, controle, candidato):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 5 or sys.argv[1] not in ("preparar", "conferir"):
-        sys.exit("Use preparar anotacoes.json fotos.zip pasta ou conferir anotacoes.json v1.jsonl v3.jsonl")
+    if len(sys.argv) not in (5, 6) or sys.argv[1] not in ("preparar", "conferir"):
+        sys.exit("Use preparar anotacoes.json fotos.zip pasta ou conferir anotacoes.json v1.jsonl candidata.jsonl")
+    if len(sys.argv) == 6 and sys.argv[5] != "--balancear":
+        sys.exit("Opção desconhecida")
+    selecao = balancear if len(sys.argv) == 6 else selecionar
     anotacoes = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
     if sys.argv[1] == "preparar":
-        preparar(anotacoes, sys.argv[3], Path(sys.argv[4]))
+        preparar(anotacoes, sys.argv[3], Path(sys.argv[4]), selecao)
     else:
-        conferir(anotacoes, sys.argv[3], sys.argv[4])
+        conferir(anotacoes, sys.argv[3], Path(sys.argv[4]), selecao)

@@ -54,6 +54,23 @@ def mostrar(titulo, saldo):
     print()
 
 
+def antes_do_desempate(candidato):
+    linhas = []
+    for linha in candidato:
+        if linha.get("erro"):
+            linhas.append(linha)
+            continue
+        previa = linha["barraAnterior"]
+        if previa != linha["resposta"]["length"] and (
+            not linha["conferiuBarra"] or previa == "not_visible"
+            or linha["resposta"]["garment_structure"] not in (
+                "one_piece_no_separate_legs", "lower_continuous_panel")
+        ):
+            raise ValueError("Alteração fora da regra de desempate")
+        linhas.append({**linha, "resposta": {**linha["resposta"], "length": previa}})
+    return linhas
+
+
 def projeto(arquivo):
     v1 = ler_jsonl(BASE / "resultados/2026-12-13/simples.jsonl")
     ids = {r["id"] for r in v1}
@@ -62,10 +79,14 @@ def projeto(arquivo):
     luna = [r for r in ler_jsonl(HISTORICO / "lunas.jsonl")
             if r["modelo"] == REFERENCIA and r["id"] in ids]
     candidato = ler_jsonl(arquivo)
-    if {r["modelo"] for r in candidato} != {"apple-foco-v3"}:
-        raise ValueError("Esperadas respostas da terceira versão local")
+    versoes = {r["modelo"] for r in candidato}
+    if versoes not in ({"apple-foco-v3"}, {"apple-foco-v4"}):
+        raise ValueError("Esperada uma única versão candidata local")
     for nome, referencia in (("Primeira versão local", v1), ("5.6 Luna", luna)):
         mostrar(nome, confrontar(gabarito, referencia, candidato))
+    if versoes == {"apple-foco-v4"}:
+        saldo = confrontar(gabarito, antes_do_desempate(candidato), candidato)
+        mostrar("Antes e depois do desempate", {"comprimento": saldo["comprimento"]})
 
 
 if __name__ == "__main__":

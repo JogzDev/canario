@@ -11,6 +11,9 @@ struct Linha: Encodable {
     let segundos: Double
     let resposta: Resposta?
     let erro: String?
+    // Só na v4, para medir o efeito do desempate sem repetir a inferência.
+    var barraAnterior: String?
+    var conferiuBarra: Bool?
 }
 struct Resposta: Encodable {
     let garment_structure: String
@@ -300,28 +303,54 @@ private func barraDaPeca(_ peca: Peca, _ detalhe: Tecido) -> String {
     }
 }
 
-private func conferirAtributos(_ foto: Entrada) async throws -> Resposta {
+private func primeiraLeitura(_ foto: Entrada) async throws -> Escolha {
+    let sessao = LanguageModelSession(model: SystemLanguageModel.default, instructions: instrucoes)
+    let r = try await sessao.respond(
+        to: Prompt { "Classify the garment."; Attachment(imageURL: URL(fileURLWithPath: foto.arquivo)) },
+        schema: esquema, options: GenerationOptions(samplingMode: .greedy))
+    return try JSONDecoder().decode(Escolha.self, from: Data(r.content.jsonString.utf8))
+}
+
+// Quando a leitura de conjunto e a da barra discordam, uma sessão
+// independente pode confirmar a primeira. Só vale para a mesma peça.
+// Um comprimento oculto nunca é preenchido pelo desempate.
+private func resolverBarra(_ foto: Entrada, peca: Peca, barra: String) async throws -> (String, Bool) {
+    guard ["dress", "skirt"].contains(peca.item), barra != "not_visible",
+          let inteira = comprimentos[peca.hem], inteira != "not_visible", inteira != barra
+    else { return (barra, false) }
+    let outra = try await primeiraLeitura(foto)
+    if outra.item == peca.item && comprimentos[outra.length] == inteira {
+        return (inteira, true)
+    }
+    return (barra, true)
+}
+
+private func conferirAtributos(_ foto: Entrada, consenso: Bool) async throws -> (Resposta, String, Bool) {
     let peca = try await identificar(foto)
     guard let categoria = categorias[peca.item], let cor = cores[peca.color]
     else { throw CocoaError(.coderInvalidValue) }
     guard peca.item != "unclear" else {
-        return Resposta(
-            garment_structure: categoria, pattern: "not_visible", colors: [], length: "not_visible")
+        let vazia = Resposta(garment_structure: categoria, pattern: "not_visible", colors: [], length: "not_visible")
+        return (vazia, vazia.length, false)
     }
     let detalhe = try await conferirTecido(foto, tipo: peca.item)
-    return Resposta(
-        garment_structure: categoria, pattern: try await estampaDaPeca(foto, peca, detalhe),
-        colors: cor == "not_visible" ? [] : [cor], length: barraDaPeca(peca, detalhe))
+    let estampa = try await estampaDaPeca(foto, peca, detalhe)
+    let barra = barraDaPeca(peca, detalhe)
+    let (final, conferiu) = consenso ? try await resolverBarra(foto, peca: peca, barra: barra) : (barra, false)
+    let resposta = Resposta(garment_structure: categoria, pattern: estampa,
+                            colors: cor == "not_visible" ? [] : [cor], length: final)
+    return (resposta, barra, conferiu)
 }
 
 let args = CommandLine.arguments
-guard args.count == 4, ["simples", "revisao", "conferencia"].contains(args[3]), SystemLanguageModel.default.isAvailable else {
-    print("Requer modelo local disponível. Uso: foco locais.json saida.jsonl simples|revisao|conferencia")
+guard args.count == 4, ["simples", "revisao", "conferencia", "consenso"].contains(args[3]), SystemLanguageModel.default.isAvailable else {
+    print("Requer modelo local disponível. Uso: foco locais.json saida.jsonl simples|revisao|conferencia|consenso")
     exit(2)
 }
 let revisar = args[3] == "revisao"
 let conferir = args[3] == "conferencia"
-let modelo = conferir ? "apple-foco-v3" : (revisar ? "apple-foco-v2" : "apple-foco-v1")
+let consenso = args[3] == "consenso"
+let modelo = consenso ? "apple-foco-v4" : (conferir ? "apple-foco-v3" : (revisar ? "apple-foco-v2" : "apple-foco-v1"))
 let fotos = try JSONDecoder().decode([Entrada].self, from: Data(contentsOf: URL(fileURLWithPath: args[1])))
 let saida = URL(fileURLWithPath: args[2])
 try Data().write(to: saida, options: .withoutOverwriting)
@@ -331,15 +360,18 @@ for foto in fotos {
     let inicio = Date()
     var resposta: Resposta?
     var erro: String?
+    var anterior: String?
+    var conferiu: Bool?
     do {
-        if conferir {
-            resposta = try await conferirAtributos(foto)
+        if conferir || consenso {
+            let (analise, barra, consultou) = try await conferirAtributos(foto, consenso: consenso)
+            resposta = analise
+            if consenso {
+                anterior = barra
+                conferiu = consultou
+            }
         } else {
-            let sessao = LanguageModelSession(model: SystemLanguageModel.default, instructions: instrucoes)
-            let r = try await sessao.respond(
-                to: Prompt { "Classify the garment."; Attachment(imageURL: URL(fileURLWithPath: foto.arquivo)) },
-                schema: esquema, options: GenerationOptions(samplingMode: .greedy))
-            let leitura = try JSONDecoder().decode(Escolha.self, from: Data(r.content.jsonString.utf8))
+            let leitura = try await primeiraLeitura(foto)
             guard let item = categorias[leitura.item], let cor = cores[leitura.color],
                   let estampa = estampas[leitura.pattern], let comprimento = comprimentos[leitura.length]
             else { throw CocoaError(.coderInvalidValue) }
@@ -366,6 +398,7 @@ for foto in fotos {
         erro = String(describing: type(of: error))
     }
     let linha = Linha(id: foto.id, modelo: modelo,
-                      segundos: Date().timeIntervalSince(inicio), resposta: resposta, erro: erro)
+                      segundos: Date().timeIntervalSince(inicio), resposta: resposta, erro: erro,
+                      barraAnterior: anterior, conferiuBarra: conferiu)
     try arquivo.write(contentsOf: JSONEncoder().encode(linha) + Data([10]))
 }

@@ -1,5 +1,7 @@
 """Provas sem rede nem inferência para a avaliação de estampas e barras."""
+import json
 from comparar_atributos import confrontar, pontuar
+from avaliar_sem_creditos import BASE, HISTORICO, REFERENCIA, ler_jsonl
 from validar_fashionpedia import selecionar
 
 
@@ -47,7 +49,36 @@ def teste_selecao():
     assert g["fp-3"]["comprimento"] == ["longo"] and g["fp-3"]["estampa"] is None
 
 
+def teste_lote_salvo():
+    caminho = BASE / "resultados"
+    novo = ler_jsonl(caminho / "2026-12-14/conferencia.jsonl")
+    antes = ler_jsonl(caminho / "2026-12-13/simples.jsonl")
+    ids = {r["id"] for r in antes}
+    assert len(ids) == 99
+    gabarito = json.loads((BASE / "gabarito.json").read_text(encoding="utf-8"))
+    amostra = {i: gabarito[i] for i in ids}
+    luna = [r for r in ler_jsonl(HISTORICO / "lunas.jsonl")
+            if r["modelo"] == REFERENCIA and r["id"] in ids]
+    for linha in novo:
+        assert linha["modelo"] == "apple-foco-v3" and not linha.get("erro")
+        assert set(linha) == {"id", "modelo", "segundos", "resposta"}
+        assert set(linha["resposta"]) == {"garment_structure", "pattern", "length", "colors"}
+    local = confrontar(amostra, antes, novo)
+    assert local["estampa"] == (98, 54, 71, 20, 3)
+    assert local["comprimento"] == (48, 25, 33, 12, 4)
+    assert local["barra no app"] == (27, 17, 20, 5, 2)
+    assert local["liso"] == (72, 34, 49, 17, 2)
+    assert local["com estampa"] == (24, 18, 20, 3, 1)
+    par = confrontar(amostra, luna, novo)
+    assert par["categoria"] == (99, 90, 91, 7, 6)
+    assert par["cor"] == (97, 70, 71, 10, 9)
+    assert par["estampa"] == (98, 71, 71, 10, 10)
+    assert par["comprimento"] == (48, 30, 33, 7, 4)
+    assert par["barra no app"] == (27, 17, 20, 6, 3)
+
+
 if __name__ == "__main__":
     teste_pareamento()
     teste_selecao()
+    teste_lote_salvo()
     print("Pareamento, recorte do formulário, conflitos e validação externa conferidos.")
