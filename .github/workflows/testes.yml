@@ -40,6 +40,8 @@ jobs:
         run: "$PY coletor/teste_materializacao.py"
       - name: Escrita das séries durante a transição do banco
         run: "$PY coletor/teste_gravar_series.py"
+      - name: Arquivo privado e restauração de observações
+        run: "$PY coletor/teste_arquivo_observacoes.py"
       - name: Estado final das migrations
         run: "$PY coletor/teste_migrations.py"
       - name: Publicacao atomica do motor

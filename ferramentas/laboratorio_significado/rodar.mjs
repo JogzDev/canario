@@ -461,6 +461,29 @@ async function main() {
     await cliente.query('commit');
     await cliente.query(testes);
     await aplicar(provas);
+    await cliente.query(`
+      create schema storage;
+      create table storage.buckets(id text, public boolean);
+      create table storage.objects(bucket_id text,name text,metadata jsonb);
+      grant usage on schema storage to service_role;
+      grant select on storage.objects, storage.buckets, public.snapshots to service_role;
+      alter table public.snapshots add column composicao text, add column capturado_em timestamptz;
+      insert into public.snapshots (produto_id,data,preco_atual,capturado_em,composicao)
+        values (1,current_date-19,124.90,now(),'algodão'),(1,current_date-17,128.50,now(),'algodão')
+        on conflict (produto_id,data) do update set preco_atual=excluded.preco_atual;`);
+    const p30 = path.join(REPOSITORIO, mig('20261214015500_p30_arquivo_de_observacoes'));
+    const arquivoSQL = await readFile(p30, 'utf8');
+    const provasArquivo = path.join(AQUI, 'assercoes_p30.sql');
+    for (const [nome, trecho, troca] of [
+      ['janela', 'data <= current_date-18', 'data <= current_date-16'],
+      ['restauração', 'where r.data=p_dia', 'where false'],
+    ]) {
+      const erro = await exigirReprovacao(nome, arquivoSQL.replace(trecho, troca),
+        await readFile(provasArquivo, 'utf8'));
+      console.log('ok mutação P30 reprovada (' + nome + '): ' + erro);
+    }
+    await aplicar(p30);
+    await aplicar(provasArquivo);
     console.log('LABORATORIO VERDE');
   } finally {
     await encerrar();

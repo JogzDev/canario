@@ -26,6 +26,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # O arquivo de dias antigos independe da visita às lojas de hoje.
+  arquivo:
+    uses: ./.github/workflows/arquivo-observacoes.yml
+    secrets: inherit
+
   varejo-vtex:
     uses: ./.github/workflows/coleta.yml
     with:
@@ -237,7 +242,7 @@ jobs:
     # cego. Esgotar a franquia ainda impede o job de começar e deve ser
     # acompanhado pelo orçamento mensal de minutos.
     if: ${{ always() && github.ref_name == 'main' }}
-    needs: [varejo-vtex, varejo-shopify, editorial, busca, saude, motor, publicacao, verificacao-final]
+    needs: [arquivo, varejo-vtex, varejo-shopify, editorial, busca, saude, motor, publicacao, verificacao-final]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -249,8 +254,10 @@ jobs:
             ${{ (needs.saude.result == 'success' &&
                  needs.motor.result == 'success' &&
                  needs.publicacao.result == 'success' &&
-                 needs.verificacao-final.result == 'success') && 'verde' || 'vermelho' }}
+                 needs.verificacao-final.result == 'success' &&
+                 needs.arquivo.result == 'success') && 'verde' || 'vermelho' }}
           JOBS_QUE_FALHARAM: >-
+            arquivo=${{ needs.arquivo.result }}
             varejo-vtex=${{ needs.varejo-vtex.result }}
             varejo-shopify=${{ needs.varejo-shopify.result }}
             editorial=${{ needs.editorial.result }}
