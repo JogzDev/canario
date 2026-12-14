@@ -67,7 +67,13 @@ def antes_do_desempate(candidato):
                 "one_piece_no_separate_legs", "lower_continuous_panel")
         ):
             raise ValueError("Alteração fora da regra de desempate")
-        linhas.append({**linha, "resposta": {**linha["resposta"], "length": previa}})
+        resposta = {**linha["resposta"], "length": previa}
+        if linha.get("modelo") == "apple-foco-v5":
+            original = linha["estampaAnterior"]
+            if original != resposta["pattern"] and (not linha["conferiuEstampa"] or original != "liso"):
+                raise ValueError("Estampa alterada sem confirmação")
+            resposta["pattern"] = original
+        linhas.append({**linha, "resposta": resposta})
     return linhas
 
 
@@ -80,13 +86,13 @@ def projeto(arquivo):
             if r["modelo"] == REFERENCIA and r["id"] in ids]
     candidato = ler_jsonl(arquivo)
     versoes = {r["modelo"] for r in candidato}
-    if versoes not in ({"apple-foco-v3"}, {"apple-foco-v4"}):
+    if versoes not in ({"apple-foco-v3"}, {"apple-foco-v4"}, {"apple-foco-v5"}):
         raise ValueError("Esperada uma única versão candidata local")
     for nome, referencia in (("Primeira versão local", v1), ("5.6 Luna", luna)):
         mostrar(nome, confrontar(gabarito, referencia, candidato))
-    if versoes == {"apple-foco-v4"}:
+    if versoes != {"apple-foco-v3"}:
         saldo = confrontar(gabarito, antes_do_desempate(candidato), candidato)
-        mostrar("Antes e depois do desempate", {"comprimento": saldo["comprimento"]})
+        mostrar("Efeito da conferência", {k: saldo[k] for k in ("estampa", "comprimento")})
 
 
 if __name__ == "__main__":

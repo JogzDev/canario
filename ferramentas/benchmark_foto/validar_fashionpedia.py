@@ -70,6 +70,26 @@ def balancear(dados, por_faixa=30):
     raise ValueError("Amostra incompleta para a divisão por comprimento")
 
 
+def por_estampa(dados, por_grupo=45):
+    """Amostra disjunta da primeira prova por faixa de comprimento."""
+    usados = {ident for ident, _, _ in balancear(dados)}
+    elegiveis = {ident: (nome, foto) for ident, nome, foto in selecionar(dados) if foto["estampa"]}
+    contagem = Counter()
+    for numero in dict.fromkeys(a["image_id"] for a in dados["annotations"]):
+        ident = "fpt-" + str(numero)
+        chave = "fp-" + str(numero)
+        if ident in usados or chave not in elegiveis:
+            continue
+        nome, foto = elegiveis[chave]
+        grupo = "liso" if foto["estampa"] == ["liso"] else "estampado"
+        if contagem[grupo] < por_grupo:
+            contagem[grupo] += 1
+            yield ident, nome, foto
+        if sum(contagem.values()) == 2 * por_grupo:
+            return
+    raise ValueError("Faltam peças lisas ou estampadas")
+
+
 def preparar(anotacoes, imagens, pasta, selecao=selecionar):
     pasta.mkdir(parents=True, exist_ok=False)
     fotos = []
@@ -90,12 +110,13 @@ def conferir(dados, controle, candidato, selecao=selecionar):
     gabarito = {ident: g for ident, _, g in selecao(dados)}
     antes, depois = ler_jsonl(controle), ler_jsonl(candidato)
     versoes = {r["modelo"] for r in depois}
-    if {r["modelo"] for r in antes} != {"apple-foco-v1"} or versoes not in ({"apple-foco-v3"}, {"apple-foco-v4"}):
+    permitidas = ({"apple-foco-v3"}, {"apple-foco-v4"}, {"apple-foco-v5"})
+    if {r["modelo"] for r in antes} != {"apple-foco-v1"} or versoes not in permitidas:
         raise ValueError("Esperadas a versão simples e uma candidata local, nessa ordem")
     mostrar("Fashionpedia, somente modelos locais", confrontar(gabarito, antes, depois))
-    if versoes == {"apple-foco-v4"}:
+    if versoes != {"apple-foco-v3"}:
         efeito = confrontar(gabarito, antes_do_desempate(depois), depois)
-        mostrar("Comprimento antes e depois do desempate", {"comprimento": efeito["comprimento"]})
+        mostrar("Efeito da conferência", {k: efeito[k] for k in ("estampa", "comprimento") if k in efeito})
     for nome, condicao in [
         ("Vestidos", lambda f: f["alvo"] == "vestido"),
         ("Saias", lambda f: f["alvo"] == "saia"),
@@ -113,9 +134,10 @@ def conferir(dados, controle, candidato, selecao=selecionar):
 if __name__ == "__main__":
     if len(sys.argv) not in (5, 6) or sys.argv[1] not in ("preparar", "conferir"):
         sys.exit("Use preparar anotacoes.json fotos.zip pasta ou conferir anotacoes.json v1.jsonl candidata.jsonl")
-    if len(sys.argv) == 6 and sys.argv[5] != "--balancear":
-        sys.exit("Opção desconhecida")
-    selecao = balancear if len(sys.argv) == 6 else selecionar
+    seletores = {"--balancear": balancear, "--estampas": por_estampa}
+    if len(sys.argv) == 6 and sys.argv[5] not in seletores:
+        sys.exit("Use --balancear ou --estampas no conjunto de treino")
+    selecao = seletores[sys.argv[5]] if len(sys.argv) == 6 else selecionar
     anotacoes = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
     if sys.argv[1] == "preparar":
         preparar(anotacoes, sys.argv[3], Path(sys.argv[4]), selecao)

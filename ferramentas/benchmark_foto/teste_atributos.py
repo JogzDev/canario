@@ -1,8 +1,8 @@
 """Provas sem rede nem inferência para a avaliação de estampas e barras."""
 import json
-from comparar_atributos import confrontar, pontuar
+from comparar_atributos import antes_do_desempate, confrontar, pontuar
 from avaliar_sem_creditos import BASE, HISTORICO, REFERENCIA, ler_jsonl
-from validar_fashionpedia import selecionar
+from validar_fashionpedia import balancear, por_estampa, selecionar
 
 
 def teste_pareamento():
@@ -49,6 +49,56 @@ def teste_selecao():
     assert g["fp-3"]["comprimento"] == ["longo"] and g["fp-3"]["estampa"] is None
 
 
+def teste_balanceamento():
+    dados = {
+        "images": [{"id": i, "file_name": f"{i}.jpg", "license": 0} for i in range(4)],
+        "annotations": [{"image_id": i, "attribute_ids": [comprimento], "category_id": 10,
+                         "area": 100, "iscrowd": False}
+                        for i, comprimento in [(3, 148), (2, 148), (0, 153), (1, 155)]],
+    }
+    assert [i for i, _, _ in balancear(dados, 1)] == ["fpt-3", "fpt-0", "fpt-1"]
+    try:
+        list(balancear(dados, 2))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Amostra sem a cota de cada faixa")
+
+
+def teste_desempate():
+    resposta = {"garment_structure": "lower_continuous_panel", "length": "longo"}
+    linha = {"id": "a", "barraAnterior": "curto", "conferiuBarra": True, "resposta": resposta}
+    assert antes_do_desempate([linha])[0]["resposta"]["length"] == "curto"
+    assert linha["resposta"]["length"] == "longo"
+    for invalida in ({**linha, "conferiuBarra": False}, {**linha, "barraAnterior": "not_visible"},
+                     {**linha, "resposta": {**resposta, "garment_structure": "upper_other"}}):
+        try:
+            antes_do_desempate([invalida])
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Troca indevida de comprimento")
+
+
+def teste_lote_estampas():
+    fotos = [{"id": i, "file_name": f"{i}.jpg", "license": 0} for i in range(92)]
+    a = [{"image_id": i, "category_id": 10, "area": 100, "iscrowd": False,
+          "attribute_ids": [(148, 153, 155)[i % 3], 317 if i % 2 == 0 else 325]}
+         for i in range(92)]
+    lote = list(por_estampa({"images": fotos, "annotations": a}, 1))
+    assert [x[0] for x in lote] == ["fpt-90", "fpt-91"]
+    leitura = {"modelo": "apple-foco-v5", "resposta": {"pattern": "floral", "length": "midi"},
+               "barraAnterior": "midi", "estampaAnterior": "liso", "conferiuEstampa": True}
+    assert antes_do_desempate([leitura])[0]["resposta"]["pattern"] == "liso"
+    for erro in ({"estampaAnterior": "listra"}, {"conferiuEstampa": False}):
+        try:
+            antes_do_desempate([{**leitura, **erro}])
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Estampa alterada sem confirmação")
+
+
 def teste_lote_salvo():
     caminho = BASE / "resultados"
     novo = ler_jsonl(caminho / "2026-12-14/conferencia.jsonl")
@@ -80,5 +130,8 @@ def teste_lote_salvo():
 if __name__ == "__main__":
     teste_pareamento()
     teste_selecao()
+    teste_balanceamento()
+    teste_desempate()
+    teste_lote_estampas()
     teste_lote_salvo()
     print("Pareamento, recorte do formulário, conflitos e validação externa conferidos.")

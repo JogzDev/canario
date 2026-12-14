@@ -11,9 +11,11 @@ struct Linha: Encodable {
     let segundos: Double
     let resposta: Resposta?
     let erro: String?
-    // Só na v4, para medir o efeito do desempate sem repetir a inferência.
+    // A partir da v4, para medir o efeito do desempate sem repetir a inferência.
     var barraAnterior: String?
     var conferiuBarra: Bool?
+    var estampaAnterior: String?
+    var conferiuEstampa: Bool?
 }
 struct Resposta: Encodable {
     let garment_structure: String
@@ -342,15 +344,66 @@ private func conferirAtributos(_ foto: Entrada, consenso: Bool) async throws -> 
     return (resposta, barra, conferiu)
 }
 
+private struct Alternativa: Decodable {
+    let surface: String
+}
+
+// Uma classificação específica da primeira versão merece uma segunda
+// conferência quando o restante da análise diz liso. "Outros" não é um
+// desenho específico. Na dúvida, preservar a leitura da superfície.
+private func testarMotivo(_ foto: Entrada, tipo: String, padrao: String) async throws -> Bool {
+    let instrucoes = """
+    Test the two alternatives fairly for ONE garment in the photo. Choose a patterned
+    surface only with clear evidence of recognizable recurring motifs across the fabric.
+    Do not count shadows, creases, pleats, fibers, buttons, logos, seams, trim, or prints
+    on a different garment. If the design cannot be seen clearly, select unclear.
+    """
+    let raiz = DynamicGenerationSchema(name: "fabricCheck", properties: [
+        .init(name: "surface", schema: escolhas("fabric", ["plain", padrao, "unclear"]))
+    ])
+    let pedido = "Look just at the " + tipo + ". Which surface describes most of it?"
+    let leitura: Alternativa = try await analisar(foto, instrucoes: instrucoes, pedido: pedido, raiz: raiz)
+    return leitura.surface == padrao
+}
+
+private func conciliar(_ foto: Entrada, _ atual: Resposta) async throws -> (Resposta, Bool, Bool) {
+    let temBarra = ["one_piece_no_separate_legs", "lower_continuous_panel"].contains(atual.garment_structure)
+        && atual.length != "not_visible"
+    guard temBarra || atual.pattern == "liso" else { return (atual, false, false) }
+    let primeira = try await primeiraLeitura(foto)
+    guard categorias[primeira.item] == atual.garment_structure else { return (atual, false, false) }
+    var barra = atual.length
+    if temBarra, let medida = comprimentos[primeira.length], medida != "not_visible" {
+        barra = medida
+    }
+    var estampa = atual.pattern
+    var conferiu = false
+    let motivos = ["stripes": "striped", "plaid": "plaid",
+                   "geometric": "geometric", "floral": "floral", "animal_print": "animal print"]
+    if estampa == "liso", let motivo = motivos[primeira.pattern], let id = estampas[primeira.pattern] {
+        conferiu = true
+        let tipo = primeira.item.replacingOccurrences(of: "_", with: " ")
+        if try await testarMotivo(foto, tipo: tipo, padrao: motivo) { estampa = id }
+    }
+    return (Resposta(garment_structure: atual.garment_structure, pattern: estampa,
+                     colors: atual.colors, length: barra), temBarra, conferiu)
+}
+
 let args = CommandLine.arguments
-guard args.count == 4, ["simples", "revisao", "conferencia", "consenso"].contains(args[3]), SystemLanguageModel.default.isAvailable else {
-    print("Requer modelo local disponível. Uso: foco locais.json saida.jsonl simples|revisao|conferencia|consenso")
+guard args.count == 4, ["simples", "revisao", "conferencia", "consenso", "conciliar"].contains(args[3]), SystemLanguageModel.default.isAvailable else {
+    print("Requer modelo local disponível. Uso: foco locais.json saida.jsonl simples|revisao|conferencia|consenso|conciliar")
     exit(2)
 }
 let revisar = args[3] == "revisao"
 let conferir = args[3] == "conferencia"
 let consenso = args[3] == "consenso"
-let modelo = consenso ? "apple-foco-v4" : (conferir ? "apple-foco-v3" : (revisar ? "apple-foco-v2" : "apple-foco-v1"))
+let combinado = args[3] == "conciliar"
+let modelo: String
+if combinado { modelo = "apple-foco-v5" }
+else if consenso { modelo = "apple-foco-v4" }
+else if conferir { modelo = "apple-foco-v3" }
+else if revisar { modelo = "apple-foco-v2" }
+else { modelo = "apple-foco-v1" }
 let fotos = try JSONDecoder().decode([Entrada].self, from: Data(contentsOf: URL(fileURLWithPath: args[1])))
 let saida = URL(fileURLWithPath: args[2])
 try Data().write(to: saida, options: .withoutOverwriting)
@@ -362,11 +415,20 @@ for foto in fotos {
     var erro: String?
     var anterior: String?
     var conferiu: Bool?
+    var estampaAnterior: String?
+    var conferiuEstampa: Bool?
     do {
-        if conferir || consenso {
+        if conferir || consenso || combinado {
             let (analise, barra, consultou) = try await conferirAtributos(foto, consenso: consenso)
             resposta = analise
-            if consenso {
+            if combinado {
+                let (final, mediu, comparou) = try await conciliar(foto, analise)
+                anterior = barra
+                conferiu = mediu
+                estampaAnterior = analise.pattern
+                conferiuEstampa = comparou
+                resposta = final
+            } else if consenso {
                 anterior = barra
                 conferiu = consultou
             }
@@ -399,6 +461,7 @@ for foto in fotos {
     }
     let linha = Linha(id: foto.id, modelo: modelo,
                       segundos: Date().timeIntervalSince(inicio), resposta: resposta, erro: erro,
-                      barraAnterior: anterior, conferiuBarra: conferiu)
+                      barraAnterior: anterior, conferiuBarra: conferiu,
+                      estampaAnterior: estampaAnterior, conferiuEstampa: conferiuEstampa)
     try arquivo.write(contentsOf: JSONEncoder().encode(linha) + Data([10]))
 }

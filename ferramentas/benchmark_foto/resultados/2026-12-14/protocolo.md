@@ -52,3 +52,21 @@ python3 validar_fashionpedia.py conferir instances_attributes_train2020.json /tm
 ```
 
 Os comandos de comparação também aceitam as respostas da v4 nos lotes de desenvolvimento e de diagnóstico. Os arquivos auxiliares da Fashionpedia ficam fora do Git.
+
+## Revisão após a prova de comprimento
+
+Na prova com 30 fotos por faixa, a v4 elevou o acerto de comprimento de 45 para 65 em 90 fotos, abaixo das 68 da v1. Houve três perdas no subgrupo estampado em relação à v1. Esse conjunto passa a ser diagnóstico ao desenvolver a v5.
+
+A v5 dá prioridade à estimativa de comprimento da v1 se a categoria coincidir, a peça for saia ou vestido e ambas as leituras tiverem uma medida visível. Mantém as demais decisões da v3. Se o tecido parecer liso e a leitura inicial reconhecer uma estampa específica, a v5 pede uma confirmação entre liso, o padrão sugerido e indeterminado. Só troca se o padrão for confirmado. A saída registra o valor anterior e a realização de cada conferência. Assim podemos medir as perdas e os ganhos provocados pela mudança.
+
+A última prova tem 45 peças lisas e 45 estampadas. A seleção usa a mesma ordem do arquivo de treino e exclui as 90 imagens já usadas na prova de comprimento. Sobram 82 vestidos e 8 saias, com 69 curtos, 11 midi e 10 longos. Esse desenho prioriza o teste de estampa. Não misturamos os totais entre lotes. Os primeiros 48 MB das anotações e os metadados de imagem bastaram para a seleção.
+
+O SHA-256 do código Swift dessa prova é `fc893a335eaef825bd6e74f1559ad355d2f8127712917db5781a21b8798d476b`. Para auditar os recortes, unir os identificadores em ordem de seleção usando LF, sem quebra final. As assinaturas são `d0f8f6032fefb7724bdc81b1d5b53477e6f991fbf6bbbbf0739f5d0003087bfb` por comprimento e `a1aac378f4424b51c536db7878bde36b8bd6dfa4546d7dd64c10450627d30ee7` por estampa.
+
+```sh
+xcrun swiftc -O -warnings-as-errors foco.swift -o /tmp/foco5
+python3 validar_fashionpedia.py preparar instances_attributes_train2020.json train2020.zip /tmp/estampas --estampas
+/tmp/foco5 /tmp/estampas/locais.json /tmp/base-estampas.jsonl simples
+/tmp/foco5 /tmp/estampas/locais.json /tmp/prova-estampas.jsonl conciliar
+python3 validar_fashionpedia.py conferir instances_attributes_train2020.json /tmp/base-estampas.jsonl /tmp/prova-estampas.jsonl --estampas
+```
