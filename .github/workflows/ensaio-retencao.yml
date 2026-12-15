@@ -32,13 +32,45 @@ jobs:
           USER postgres
           ENTRYPOINT ["/usr/bin/python3","-Bu","/ensaio/fluxo.py"]
           IMAGE
-      - name: Publicar no banco descartável e restaurar sem acesso à rede
+      - name: Criar a cópia fora do contêiner de origem
+        id: copia
         shell: bash
         run: |
           set -euo pipefail
+          uid_pg=$(docker run --rm --network none --entrypoint id lab-retencao -u)
+          [[ "$uid_pg" =~ ^[1-9][0-9]*$ ]]
+          sudo install -d -m 0700 -o "$uid_pg" "$RUNNER_TEMP/privado"
           docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
-            --shm-size=256m \
+            --shm-size=256m --entrypoint /usr/bin/python3 \
             -v "$RUNNER_TEMP/postgrest:/usr/local/bin/postgrest:ro" \
             -v "$GITHUB_WORKSPACE/ferramentas/ensaio_retencao:/ensaio:ro" \
             -v "$GITHUB_WORKSPACE/supabase/migrations/20261215050000_p32_publicacao_em_lotes.sql:/p32.sql:ro" \
-            lab-retencao
+            -v "$RUNNER_TEMP/privado:/privado:rw" \
+            lab-retencao -Bu /ensaio/origem.py | tee "$RUNNER_TEMP/origem.log"
+          selo=$(awk '$1=="SELO" {print $2}' "$RUNNER_TEMP/origem.log")
+          [[ "$selo" =~ ^[0-9a-f]{64}$ ]]
+          echo "selo=$selo" >> "$GITHUB_OUTPUT"
+      - name: Recuperar o banco compacto em um contêiner novo
+        shell: bash
+        env:
+          SELO: ${{ steps.copia.outputs.selo }}
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+            --shm-size=256m --entrypoint /usr/bin/python3 \
+            -v "$RUNNER_TEMP/postgrest:/usr/local/bin/postgrest:ro" \
+            -v "$GITHUB_WORKSPACE/ferramentas/ensaio_retencao:/ensaio:ro" \
+            -v "$RUNNER_TEMP/privado:/privado:ro" \
+            lab-retencao -Bu /ensaio/compacto.py "$SELO"
+      - name: Reconstituir o formato anterior sem o banco de origem nem o dump compacto
+        shell: bash
+        env:
+          SELO: ${{ steps.copia.outputs.selo }}
+        run: |
+          set -euo pipefail
+          sudo mv "$RUNNER_TEMP/privado/copia/origem.dump" "$RUNNER_TEMP/separado.dump"
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+            --shm-size=256m --entrypoint /usr/bin/python3 \
+            -v "$GITHUB_WORKSPACE/ferramentas/ensaio_retencao:/ensaio:ro" \
+            -v "$RUNNER_TEMP/privado:/privado:ro" \
+            lab-retencao -Bu /ensaio/recuperar.py "$SELO"
