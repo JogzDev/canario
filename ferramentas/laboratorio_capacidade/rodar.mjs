@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Laboratório de capacidade: P21, P22, P24 e P25 num PostgreSQL 17.10 real,
+ * Laboratório de capacidade: P21, P22, P24, P25 e P32 num PostgreSQL 17.10 real,
  * descartável, acessível somente pelo socket deste processo.
  *
  * O QUE ELE PROVA
@@ -65,6 +65,8 @@ const P21 = '20260917200000_p21_uso_do_banco_mede_a_cota.sql';
 const P22 = '20260917201000_p22_series_sem_reescrita_identica.sql';
 const P24 = '20260917203000_p24_poda_espera_o_denominador.sql';
 const P25 = '20260917204000_p25_indices_sem_reescrita_identica.sql';
+
+const P32 = '20261215050000_p32_publicacao_em_lotes.sql';
 
 const CANDIDATOS = [
   path.join(AQUI, 'node_modules'),
@@ -248,6 +250,9 @@ async function main() {
         await readFile(path.join(MIGRATIONS, m), 'utf8'));
     }
     await porBloco('assercoes.sql', await readFile(path.join(AQUI, 'assercoes.sql'), 'utf8'));
+    await aplicar('preparo do motor', await readFile(path.join(AQUI, 'motor.sql'), 'utf8'));
+    await aplicar(P32, await readFile(path.join(MIGRATIONS, P32), 'utf8'));
+    await aplicar('integridade dos lotes', await readFile(path.join(AQUI, 'lotes.sql'), 'utf8'));
     console.log('LABORATORIO VERDE');
   } finally {
     await encerrar();
