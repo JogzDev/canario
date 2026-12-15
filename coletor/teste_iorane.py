@@ -33,7 +33,8 @@ class TesteIorane(unittest.TestCase):
             self.assertEqual(parametros, "?select=em&marca_id=eq.31&de=eq.vtex&para=eq.shopify&em=eq.2026-12-14")
             return self.trocas
 
-        def paginar(dominio, estado):
+        def paginar(dominio, estado, *, confirmar_fim):
+            self.assertTrue(confirmar_fim)
             self.assertEqual(dominio, self.marca["dominio"])
             yield from produtos
             estado["erro"] = erro
@@ -76,6 +77,44 @@ class TesteIorane(unittest.TestCase):
         self.assertIsNone(resultado["alertas"])
         self.assertEqual(self.gravados[0]["grade_por_tamanho"], {"36": True})
         self.assertEqual(self.gravados[-1]["id_externo"], str(itens[-1]["id"]))
+
+    def paginar(self, paginas, nome="Charry", segmento="catalogo_candidato_br"):
+        marca = dict(self.marca, nome=nome, segmento=segmento)
+        estado = {"erro": None}
+        def buscar(url, dominio):
+            pagina = int(url.rsplit("=", 1)[-1])
+            resposta = paginas[pagina-1]
+            if isinstance(resposta, tuple):
+                return resposta + (None, None)
+            return 200, json.dumps({"products": [{"id": i} for i in resposta]}), None, None
+        with patch.object(varejo.supabase_rest, "selecionar", return_value=self.trocas), \
+                patch.object(varejo, "robots_permite", return_value=(True, None)), \
+                patch.object(varejo, "buscar_varejo", side_effect=buscar) as leitura:
+            produtos = list(varejo._catalogo_shopify(marca, self.dia, estado))
+        return [p["id"] for p in produtos], estado["erro"], leitura.call_count
+
+    def test_fim_exige_pagina_vazia(self):
+        for nome, tamanhos in [("Iorane", [249, 250, 6]), ("Charry", [250, 250, 247, 250, 250, 227]),
+                               ("Scalon", [250, 250, 250, 52])]:
+            inicio, paginas = 1, []
+            for n in tamanhos:
+                paginas.append(range(inicio, inicio+n))
+                inicio += n
+            ids, erro, chamadas = self.paginar(paginas + [[]], nome)
+            self.assertEqual(chamadas, len(tamanhos)+1)
+            self.assertIsNone(erro)
+            self.assertEqual(ids, list(range(1, inicio)))
+
+    def test_pagina_curta_nao_libera_gravacao_parcial(self):
+        for pagina in [[2, 3], [None], (503, ""), (200, "{}"), (200, "null"),
+                       (200, "html"), (206, '{"products":[]}')]:
+            ids, erro, chamadas = self.paginar([[1, 2], pagina])
+            self.assertTrue(erro)
+            self.assertEqual(ids, [])
+            self.assertEqual(chamadas, 2)
+
+    def test_painel_preserva_o_protocolo_anterior(self):
+        self.assertEqual(self.paginar([[1, 2]], "Loja", "feminino_casual_br"), ([1, 2], None, 1))
 
     def test_outra_marca_nao_depende_da_troca(self):
         self.marca["nome"] = "Scalon"
