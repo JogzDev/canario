@@ -12,6 +12,10 @@ jobs:
     name: PostgreSQL 17 e PostgREST com dados sintéticos
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    outputs:
+      pacote: ${{ steps.pacote.outputs.pacote }}
+      inicio: ${{ steps.pacote.outputs.inicio }}
+      origem: ${{ steps.pacote.outputs.origem }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -50,27 +54,90 @@ jobs:
           selo=$(awk '$1=="SELO" {print $2}' "$RUNNER_TEMP/origem.log")
           [[ "$selo" =~ ^[0-9a-f]{64}$ ]]
           echo "selo=$selo" >> "$GITHUB_OUTPUT"
-      - name: Recuperar o banco compacto em um contêiner novo
+      - name: Consolidar todas as versões a partir do laboratório sintético
+        id: pacote
         shell: bash
         env:
           SELO: ${{ steps.copia.outputs.selo }}
         run: |
           set -euo pipefail
+          uid_pg=$(docker run --rm --network none --entrypoint id lab-retencao -u)
+          [[ "$uid_pg" =~ ^[1-9][0-9]*$ ]]
+          sudo install -d -m 0700 -o "$uid_pg" "$RUNNER_TEMP/envio"
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+            --shm-size=256m --entrypoint /usr/bin/python3 \
+            -v "$GITHUB_WORKSPACE/ferramentas/ensaio_retencao:/ensaio:ro" \
+            -v "$RUNNER_TEMP/privado:/privado:ro" -v "$RUNNER_TEMP/envio:/envio:rw" \
+            lab-retencao -Bu /ensaio/transporte.py preparar "$SELO" | tee "$RUNNER_TEMP/pacote.log"
+          pacote=$(awk '$1=="PACOTE" {print $2}' "$RUNNER_TEMP/pacote.log")
+          inicio=$(python3 -c 'import json,sys; v,=[r["bytes"] for r in (json.loads(x[7:]) for x in open(sys.argv[1]) if x.startswith("ENSAIO ")) if r["teste"]=="inicio"]; print(v)' "$RUNNER_TEMP/origem.log")
+          origem=$(sha256sum /proc/sys/kernel/random/boot_id | cut -d' ' -f1)
+          [[ "$origem" =~ ^[0-9a-f]{64}$ && "$pacote" =~ ^[0-9a-f]{64}$ && "$inicio" =~ ^[1-9][0-9]*$ ]]
+          touch "$RUNNER_TEMP/laboratorio-origem"
+          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/envio"
+          echo "pacote=$pacote" >> "$GITHUB_OUTPUT"
+          echo "inicio=$inicio" >> "$GITHUB_OUTPUT"
+          echo "origem=$origem" >> "$GITHUB_OUTPUT"
+      - name: Transferir apenas o pacote sintético por um dia
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ensaio-sintetico-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/envio/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+  recuperar:
+    name: Recuperar em outro executor sem acesso à origem
+    needs: laboratorio
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Preparar os programas de teste
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fLsS --retry 3 -o postgrest.tar.xz https://github.com/PostgREST/postgrest/releases/download/v16.8/postgrest-v16.8-linux-static-x86-64.tar.xz
+          echo 'b71a3d14938c9539d04080d14ecfb21bf2ee010feb8f20261abd38eabcaf2fac  postgrest.tar.xz' | sha256sum -c -
+          tar xJf postgrest.tar.xz postgrest
+          chmod 755 postgrest
+          docker build --tag lab-retencao - <<'IMAGE'
+          FROM postgres:17-bookworm
+          RUN apt-get update && apt-get install -y --no-install-recommends python3 && rm -rf /var/lib/apt/lists/*
+          ENV PG_BIN=/usr/lib/postgresql/17/bin POSTGREST=/usr/local/bin/postgrest P32=/p32.sql
+          USER postgres
+          ENTRYPOINT ["/usr/bin/python3","-Bu","/ensaio/fluxo.py"]
+          IMAGE
+      - name: Receber somente o pacote sintético
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ensaio-sintetico-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/envio/
+          digest-mismatch: error
+      - name: Restaurar o banco compacto e reparar uma data
+        shell: bash
+        env:
+          PACOTE: ${{ needs.laboratorio.outputs.pacote }}
+          INICIO: ${{ needs.laboratorio.outputs.inicio }}
+          ORIGEM: ${{ needs.laboratorio.outputs.origem }}
+        run: |
+          set -euo pipefail
+          destino=$(sha256sum /proc/sys/kernel/random/boot_id | cut -d' ' -f1)
+          [[ "$ORIGEM" =~ ^[0-9a-f]{64}$ && "$destino" =~ ^[0-9a-f]{64}$ && "$ORIGEM" != "$destino" ]]
+          [[ "$PACOTE" =~ ^[0-9a-f]{64}$ && "$INICIO" =~ ^[1-9][0-9]*$ ]]
+          test ! -e "$RUNNER_TEMP/laboratorio-origem"
+          test ! -e "$RUNNER_TEMP/privado"
+          echo "MAQUINAS_DISTINTAS=sim"
+          uid_pg=$(docker run --rm --network none --entrypoint id lab-retencao -u)
+          [[ "$uid_pg" =~ ^[1-9][0-9]*$ ]]
+          sudo chown -R "$uid_pg" "$RUNNER_TEMP/envio"
+          sudo chmod -R go-rwx "$RUNNER_TEMP/envio"
           docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
             --shm-size=256m --entrypoint /usr/bin/python3 \
             -v "$RUNNER_TEMP/postgrest:/usr/local/bin/postgrest:ro" \
             -v "$GITHUB_WORKSPACE/ferramentas/ensaio_retencao:/ensaio:ro" \
-            -v "$RUNNER_TEMP/privado:/privado:ro" \
-            lab-retencao -Bu /ensaio/compacto.py "$SELO"
-      - name: Reconstituir o formato anterior sem o banco de origem nem o dump compacto
-        shell: bash
-        env:
-          SELO: ${{ steps.copia.outputs.selo }}
-        run: |
-          set -euo pipefail
-          sudo mv "$RUNNER_TEMP/privado/copia/origem.dump" "$RUNNER_TEMP/separado.dump"
-          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
-            --shm-size=256m --entrypoint /usr/bin/python3 \
-            -v "$GITHUB_WORKSPACE/ferramentas/ensaio_retencao:/ensaio:ro" \
-            -v "$RUNNER_TEMP/privado:/privado:ro" \
-            lab-retencao -Bu /ensaio/recuperar.py "$SELO"
+            -v "$RUNNER_TEMP/envio:/envio:ro" \
+            lab-retencao -Bu /ensaio/transporte.py receber "$PACOTE" "$INICIO"
