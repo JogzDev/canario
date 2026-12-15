@@ -23,6 +23,8 @@ invisivel; so depois de todos os produtos chegarem um job interno troca o
 estado vivo em uma transacao. Uma queda no meio preserva a taxonomia anterior.
 """
 
+import hashlib
+import json
 import os
 import re
 import sys
@@ -206,11 +208,49 @@ def produtos_em_paginas():
         ultimo = lote[-1]["id"]
 
 
-def publicar_e_aguardar(execucao, total, intervalo=10, limite=1800):
+class Lotes:
+    """Preparo descartável. O servidor confere cada envio e a sequência toda."""
+
+    def __init__(self, execucao):
+        self.execucao = execucao
+        self.itens = []
+        self.numero = 0
+        self.manifesto = hashlib.sha256()
+
+    def incluir(self, produto, segmento, termos):
+        self.itens.append([produto, segmento, sorted(termos)])
+        if len(self.itens) == 500:
+            self.enviar()
+
+    def enviar(self):
+        if not self.itens:
+            return
+        # Apenas inteiros, texto, null e listas. Mesmos separadores de jsonb::text.
+        dados = json.dumps(self.itens, ensure_ascii=False, separators=(", ", ": "))
+        assinatura = hashlib.sha256(dados.encode("utf-8")).hexdigest()
+        supabase_rest.upsert("motor_lotes", [{
+            "execucao": self.execucao, "numero": self.numero,
+            "quantidade": len(self.itens), "assinatura": assinatura,
+            "itens": self.itens,
+        }], on_conflict="execucao,numero")
+        self.manifesto.update(assinatura.encode("ascii"))
+        self.numero += 1
+        self.itens = []
+
+    def finalizar(self):
+        self.enviar()
+        return self.manifesto.hexdigest()
+
+
+def publicar_e_aguardar(execucao, total, intervalo=10, limite=1800, *, selo=None):
     """Agenda a transacao no Postgres e acompanha sem segurar uma RPC longa."""
+    caminho = "rpc/solicitar_publicacao_motor"
+    corpo = {"p_execucao": execucao, "p_total": total}
+    if selo is not None:
+        caminho = "rpc/solicitar_publicacao_lotes"
+        corpo["p_selo"] = selo
     _, fila = supabase_rest._requisicao(
-        "POST", "rpc/solicitar_publicacao_motor",
-        corpo={"p_execucao": execucao, "p_total": total}, tentativas=1)
+        "POST", caminho, corpo=corpo, tentativas=1)
     print("Publicacao atomica agendada: {}.".format(fila), file=sys.stderr)
 
     inicio = time.monotonic()
@@ -250,6 +290,7 @@ def preparar_stage():
     _, resultado = supabase_rest._requisicao(
         "POST", "rpc/preparar_stage_motor", corpo={}, tentativas=1)
     print("Stage do motor: {}.".format(resultado), file=sys.stderr)
+    return resultado.get("formato") == "lotes-v1"
 
 
 def main():
@@ -264,9 +305,11 @@ def main():
     print("Termos aprovados: {} ({} categorias)".format(
         len(termos), len(categorias)), file=sys.stderr)
 
-    preparar_stage()
-
+    # Escolher uma vez, antes do primeiro envio. Uma falha no meio nunca
+    # troca de formato nem volta a chamar o preparo.
+    por_lotes = preparar_stage()
     execucao = str(uuid.uuid4())
+    lotes = Lotes(execucao) if por_lotes else None
     print("Preparando atributos na execucao {}.".format(execucao),
           file=sys.stderr)
 
@@ -308,30 +351,30 @@ def main():
             if fora_do_segmento(texto) or e_acessorio(p.get("titulo"),
                                                       p.get("categoria_site")):
                 fora += 1
-                buffer_produtos.append({
-                    "execucao": execucao,
-                    "produto_id": p["id"],
-                    "segmento": None,
-                })
-                continue
-            achados = termos_que_casam(texto, termos) if texto.strip() else set()
+                segmento, achados = None, set()
+            else:
+                segmento = marca.get("segmento")
+                achados = termos_que_casam(texto, termos) if texto.strip() else set()
             if achados:
                 casados += 1
+                ligacoes += len(achados)
                 if not (achados & categorias):
-                    # Vale registrar: produto com atributo e sem categoria fica
-                    # invisivel na leitura do §11 ("categoria e filtro").
+                    # Sem categoria a peça fica fora da leitura do §11.
                     sem_categoria += 1
-                for termo_id in achados:
-                    buffer_pt.append({
-                        "execucao": execucao,
-                        "produto_id": p["id"],
-                        "termo_id": termo_id,
-                    })
-                    ligacoes += 1
+            if lotes is not None:
+                lotes.incluir(p["id"], segmento, achados)
+                continue
+
+            for termo_id in achados:
+                buffer_pt.append({
+                    "execucao": execucao,
+                    "produto_id": p["id"],
+                    "termo_id": termo_id,
+                })
             buffer_produtos.append({
                 "execucao": execucao,
                 "produto_id": p["id"],
-                "segmento": marca.get("segmento"),
+                "segmento": segmento,
             })
 
             if len(buffer_pt) >= BLOCO_ESCRITA:
@@ -342,10 +385,11 @@ def main():
         # Todos os produtos recebem uma linha, inclusive os fora do segmento.
         # A RPC usa essa cardinalidade para rejeitar stage parcial antes de
         # tocar nas tabelas vivas.
-        supabase_rest.upsert(
-            "motor_produtos_stage", buffer_produtos,
-            on_conflict="execucao,produto_id")
-        buffer_produtos = []
+        if buffer_produtos:
+            supabase_rest.upsert(
+                "motor_produtos_stage", buffer_produtos,
+                on_conflict="execucao,produto_id")
+            buffer_produtos = []
         print("  {} produtos processados, {} com atributo, {} ligacoes".format(
             total, casados, ligacoes), file=sys.stderr)
 
@@ -354,7 +398,10 @@ def main():
             "motor_termos_stage", buffer_pt,
             on_conflict="execucao,produto_id,termo_id")
 
-    publicado = publicar_e_aguardar(execucao, total)
+    if lotes is not None:
+        publicado = publicar_e_aguardar(execucao, total, selo=lotes.finalizar())
+    else:
+        publicado = publicar_e_aguardar(execucao, total)
     print("Atributos e cálculos concluídos atomicamente: {}. "
           "A atualização pública do painel exige verificação separada.".format(publicado),
           file=sys.stderr)

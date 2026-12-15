@@ -1,6 +1,9 @@
 """Garante stage completo e publicação atômica fora do timeout HTTP."""
 
+import hashlib
+import json
 import sys
+from unittest.mock import patch
 
 import motor_atributos
 import motor_computar
@@ -94,6 +97,64 @@ def testar_atributos():
     return 0
 
 
+def testar_lotes():
+    envios, pedidos = [], []
+    produtos = [{"id": i, "titulo": "Vestido", "marca_id": 10}
+                for i in range(1, 502)]
+    produtos[-1]["titulo"] = "Bolsa media"
+    produtos[-1]["categoria_site"] = "Acessorios"
+    paginas = [produtos[:213], produtos[213:]]
+
+    def rpc(metodo, caminho, corpo=None, **kw):
+        pedidos.append((caminho, corpo))
+        if caminho == "rpc/preparar_stage_motor":
+            return 200, {"formato": "lotes-v1"}
+        return 200, {"status": "queued"}
+
+    def gravar(tabela, linhas, on_conflict):
+        assert tabela == "motor_lotes" and on_conflict == "execucao,numero"
+        envios.extend(linhas)
+
+    def selecionar(tabela, filtro):
+        if tabela == "marcas":
+            return [{"id": 10, "segmento": "catalogo_candidato_br"}]
+        assert tabela == "motor_execucoes"
+        return [{"status": "success", "resultado": {}}]
+
+    api = motor_atributos.supabase_rest
+    with patch.multiple(api, configurado=lambda: True, _requisicao=rpc,
+                        upsert=gravar, selecionar=selecionar), patch.multiple(
+            motor_atributos, produtos_em_paginas=lambda: iter(paginas),
+            carregar_termos=lambda: ({"vestido": object()}, {"vestido"}),
+            termos_que_casam=lambda *_: {"vestido", "algodão"}):
+        assert motor_atributos.main() == 0
+        assert [p[0] for p in pedidos] == [
+            "rpc/preparar_stage_motor", "rpc/solicitar_publicacao_lotes"]
+        assert [e["numero"] for e in envios] == [0, 1]
+        assert [e["quantidade"] for e in envios] == [500, 1]
+        assert envios[0]["itens"] == [
+            [i, "catalogo_candidato_br", ["algodão", "vestido"]]
+            for i in range(1, 501)]
+        assert envios[1]["itens"] == [[501, None, []]]
+        for envio in envios:
+            texto = json.dumps(envio["itens"], ensure_ascii=False)
+            assert envio["assinatura"] == hashlib.sha256(texto.encode()).hexdigest()
+            assert envio["execucao"] == pedidos[-1][1]["p_execucao"]
+        manifesto = "".join(e["assinatura"] for e in envios)
+        assert pedidos[-1][1]["p_selo"] == hashlib.sha256(manifesto.encode()).hexdigest()
+        assert pedidos[-1][1]["p_total"] == 501
+
+        pedidos.clear()
+        with patch.object(api, "upsert", side_effect=api.SupabaseErro("interrompido")):
+            try:
+                motor_atributos.main()
+            except api.SupabaseErro:
+                assert pedidos == [("rpc/preparar_stage_motor", {})]
+            else:
+                return falhar("publicação aceita mesmo com falha no envio")
+    return 0
+
+
 def testar_computacao():
     chamadas = []
     motor_computar.supabase_rest.configurado = lambda: True
@@ -131,7 +192,7 @@ def testar_falha_observavel():
 
 
 def main():
-    return (testar_atributos() or testar_falha_observavel()
+    return (testar_atributos() or testar_lotes() or testar_falha_observavel()
             or testar_computacao() or imprimir_sucesso())
 
 

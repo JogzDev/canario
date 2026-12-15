@@ -881,7 +881,10 @@ def main():
         "where ep.ultimo_avistamento_em >= mj.inicio",
         # A tela declara a janela real, nao os 14 nominais.
         "'janela_observada'",
-        "'dias', js.fim - js.inicio,",
+        "_curva_base as materialized (",
+        "_curva_janela as materialized (",
+        "left join _curva_janela_do_segmento resumo on resumo.segmento = ag.segmento",
+        "'dias', a.fim - a.inicio,",
     ]
     for trecho in exigencias_janela:
         if trecho not in curva:
