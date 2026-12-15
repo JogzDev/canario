@@ -161,14 +161,17 @@ def checar_orquestracao(workflows):
         falhar("coleta-catalogo-candidato.yml",
                "catalogo candidato sem manutencao recorrente")
     jobs_candidatos = candidatos.get("jobs", {})
-    encadeado = gatilhos_candidatos.get("workflow_run", {})
-    principal = workflows.get("pipeline-diario.yml", {}).get("name")
+    principal = workflows.get("pipeline-diario.yml", {}).get("jobs", {})
+    encadeado = principal.get("candidatas", {})
     preparar = jobs_candidatos.get("preparar", {})
-    condicao = preparar.get("if", "")
-    if (not principal or encadeado.get("workflows") != [principal]
-            or encadeado.get("branches") != ["main"] or encadeado.get("types") != ["completed"]
-            or "github.event.workflow_run.conclusion == 'success'" not in condicao
-            or "head_repository.full_name == github.repository" not in condicao
+    if ("workflow_run" in gatilhos_candidatos
+            or "github.ref == 'refs/heads/main'" not in preparar.get("if", "")
+            or "needs.verificacao-final.result == 'success'" not in encadeado.get("if", "")
+            or "needs.arquivo.result == 'success'" not in encadeado.get("if", "")
+            or "needs.alerta.result == 'success'" not in encadeado.get("if", "")
+            or "gh workflow run coleta-catalogo-candidato.yml --ref main -f plataforma=todas"
+            not in str(encadeado.get("steps"))
+            or encadeado.get("permissions", {}).get("actions") != "write"
             or "catalogo_candidato.py planejar" not in str(preparar.get("steps"))
             or grupo_de_concorrencia(candidatos) != "catalogo-candidato-br"):
         falhar("coleta-catalogo-candidato.yml", "gatilho ou reserva das candidatas sem proteção")
@@ -278,7 +281,7 @@ def checar_orquestracao(workflows):
     for mensagem in checar_portao_publicacao(jobs):
         falhar("pipeline-diario.yml", mensagem)
     cadeia = {
-        "varejo-vtex": (None, individuais["coleta.yml"]),
+        "varejo-vtex": ("planejar", individuais["coleta.yml"]),
         "varejo-shopify": ("varejo-vtex", individuais["coleta-shopify.yml"]),
         "editorial": ("varejo-shopify", individuais["coleta-editorial.yml"]),
         "busca": ("editorial", individuais["coleta-trends.yml"]),
@@ -325,7 +328,7 @@ def checar_orquestracao(workflows):
 
     saude_inicial = jobs.get("saude-inicial", {})
     if set(saude_inicial.get("needs", [])) != {
-            "varejo-vtex", "varejo-shopify", "editorial", "busca"}:
+            "planejar", "varejo-vtex", "varejo-shopify", "editorial", "busca"}:
         falhar("pipeline-diario.yml",
                "saude inicial deve observar as quatro coletas")
     if "always()" not in str(saude_inicial.get("if", "")):

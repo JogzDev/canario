@@ -26,14 +26,38 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  planejar:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      coletar: ${{ steps.dia.outputs.coletar }}
+      dia: ${{ steps.dia.outputs.dia }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/python-mac
+      - name: Não repetir o painel já publicado em Brasília
+        id: dia
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: "$PY coletor/planejar_painel.py"
+
   # O arquivo de dias antigos independe da visita às lojas de hoje.
   arquivo:
+    needs: planejar
+    if: ${{ needs.planejar.outputs.coletar == 'true' }}
     uses: ./.github/workflows/arquivo-observacoes.yml
     secrets: inherit
 
   varejo-vtex:
+    needs: planejar
+    if: ${{ needs.planejar.outputs.coletar == 'true' }}
     uses: ./.github/workflows/coleta.yml
     with:
+      data_operacional: ${{ needs.planejar.outputs.dia }}
       marca: ''
       # O pente fino e diagnostico manual. Chamado por um pipeline disparado
       # (workflow_dispatch), o default `true` o faria rodar todo dia.
@@ -65,8 +89,8 @@ jobs:
   saude-inicial:
     # Mede antes de recuperar, mas nao publica nem deixa a run vermelha: esse
     # resultado decide se as fontes externas precisam de uma segunda chance.
-    if: ${{ always() }}
-    needs: [varejo-vtex, varejo-shopify, editorial, busca]
+    if: ${{ always() && needs.planejar.result == 'success' && needs.planejar.outputs.coletar == 'true' }}
+    needs: [planejar, varejo-vtex, varejo-shopify, editorial, busca]
     outputs:
       saudavel: ${{ steps.resultado.outputs.saudavel }}
       data_operacional: ${{ needs.varejo-vtex.outputs.data_operacional }}
@@ -104,7 +128,7 @@ jobs:
 
   recuperar-shopify:
     needs: saude-inicial
-    if: ${{ needs.saude-inicial.outputs.saudavel != 'true' }}
+    if: ${{ needs.saude-inicial.result == 'success' && needs.saude-inicial.outputs.saudavel != 'true' }}
     uses: ./.github/workflows/coleta-shopify.yml
     with:
       data_operacional: ${{ needs.saude-inicial.outputs.data_operacional }}
@@ -112,7 +136,7 @@ jobs:
 
   recuperar-busca:
     needs: [saude-inicial, recuperar-shopify]
-    if: ${{ always() && needs.saude-inicial.outputs.saudavel != 'true' }}
+    if: ${{ always() && needs.saude-inicial.result == 'success' && needs.saude-inicial.outputs.saudavel != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - name: Não repetir automaticamente uma fonte semanal que recusou
@@ -123,7 +147,7 @@ jobs:
   saude:
     # O portao final continua estrito. A recuperacao melhora os dados; nao
     # muda limiar, nao mascara ausencia e nao libera motor com fonte parcial.
-    if: ${{ always() }}
+    if: ${{ always() && needs.saude-inicial.result != 'skipped' }}
     needs: [saude-inicial, recuperar-shopify, recuperar-busca]
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -241,8 +265,8 @@ jobs:
     # Também roda hospedado: computador pessoal desligado deixa de ser ponto
     # cego. Esgotar a franquia ainda impede o job de começar e deve ser
     # acompanhado pelo orçamento mensal de minutos.
-    if: ${{ always() && github.ref_name == 'main' }}
-    needs: [arquivo, varejo-vtex, varejo-shopify, editorial, busca, saude, motor, publicacao, verificacao-final]
+    if: ${{ always() && github.ref_name == 'main' && needs.planejar.outputs.coletar != 'false' }}
+    needs: [planejar, arquivo, varejo-vtex, varejo-shopify, editorial, busca, saude, motor, publicacao, verificacao-final]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -257,6 +281,7 @@ jobs:
                  needs.verificacao-final.result == 'success' &&
                  needs.arquivo.result == 'success') && 'verde' || 'vermelho' }}
           JOBS_QUE_FALHARAM: >-
+            planejar=${{ needs.planejar.result }}
             arquivo=${{ needs.arquivo.result }}
             varejo-vtex=${{ needs.varejo-vtex.result }}
             varejo-shopify=${{ needs.varejo-shopify.result }}
@@ -267,3 +292,28 @@ jobs:
             publicacao=${{ needs.publicacao.result }}
             verificacao-final=${{ needs.verificacao-final.result }}
         run: python3 ferramentas/alertar.py
+
+  # O catálogo continua independente, com sua própria fila e reserva às 08h35.
+  candidatas:
+    needs: [planejar, arquivo, verificacao-final, alerta]
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main' &&
+          needs.planejar.outputs.coletar == 'true' &&
+          needs.arquivo.result == 'success' &&
+          needs.verificacao-final.result == 'success' &&
+          needs.alerta.result == 'success' }}
+    permissions:
+      actions: write
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Solicitar apenas as candidatas pendentes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DIA: ${{ needs.planejar.outputs.dia }}
+        run: |
+          set -euo pipefail
+          test "$DIA" = "$(TZ=America/Sao_Paulo date +%F)"
+          gh workflow run coleta-catalogo-candidato.yml --ref main -f plataforma=todas

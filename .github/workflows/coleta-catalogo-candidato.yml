@@ -2,10 +2,6 @@ name: Coleta do catalogo candidato brasileiro
 
 # Separada do painel. Um erro das candidatas não muda o resultado do painel.
 on:
-  workflow_run:
-    workflows: ["Pipeline diario (coletas, motor e saude)"]
-    branches: [main]
-    types: [completed]
   schedule:
     # Reserva às 08h35 de Brasília. A saúde do dia evita repetir as visitas.
     - cron: '35 11 * * *'
@@ -16,6 +12,7 @@ on:
         required: true
         type: choice
         options:
+          - todas
           - vtex
           - shopify
         default: vtex
@@ -33,13 +30,7 @@ concurrency:
 
 jobs:
   preparar:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' &&
-          (github.event_name != 'workflow_run' ||
-           (github.event.workflow_run.conclusion == 'success' &&
-            github.event.workflow_run.event == 'workflow_dispatch' &&
-            github.event.workflow_run.head_branch == 'main' &&
-            github.event.workflow_run.head_repository.full_name == github.repository)) }}
+    if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
