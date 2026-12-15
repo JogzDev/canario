@@ -658,6 +658,9 @@ begin
   r_varejo := public.computar_serie_varejo();
   r_editorial := public.computar_serie_editorial();
   r_z := public.computar_z();
+  -- Variante experimental. As estatísticas antigas ainda podem indicar 100% de Z nulos.
+  analyze public.series_semanais_dados;
+  analyze public.indices_semanais_dados;
   r_indice := public.computar_indice();
   r_curva := public.computar_curva_tamanhos();
   r_raridade := public.computar_raridade();

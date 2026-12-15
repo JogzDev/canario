@@ -44,6 +44,12 @@ def coletar(r,primeira):
         select '{HOJE}','varejo',marca_id,count(*),count(*) filter(where id%5=0),'{{}}'
         from produtos where {filtro} group by marca_id""",db)
     log('coleta',marcas=len(marcas),lotes=lotes,vistos=vistos,gravados=gravados)
+def ler_remarcacoes(a):
+    t=time.monotonic()
+    lista=a('eventos_recentes',dict(tipo_evento='remarcacao',limite=200))
+    duracao=round((time.monotonic()-t)*1000)
+    assert len(lista)==200 and len({x['id'] for x in lista})==200
+    return sha(json.dumps(lista,sort_keys=True).encode()),duracao
 def publicar(r):
     execucao=str(uuid.uuid4())
     assert r('preparar_stage_motor',{})['formato']=='lotes-v1'
@@ -74,7 +80,23 @@ def publicar(r):
         assert res['situacao']=='success',res
         assert sql('select count(*) from motor_lotes',db)=='0'
         return res['dados']
-    with ThreadPoolExecutor(max_workers=2) as pool: ref,novo=pool.map(rodar,[C,D])
+    with api('anon') as leitor,ThreadPoolExecutor(max_workers=2) as pool:
+        antes,_=ler_remarcacoes(leitor)
+        t=time.monotonic()
+        controle=pool.submit(rodar,C)
+        teste=pool.submit(rodar,D)
+        leituras=[]
+        while not teste.done() and len(leituras)<15:
+            leituras.append(ler_remarcacoes(leitor))
+            time.sleep(.5)
+        novo=teste.result()
+        duracao=round(time.monotonic()-t,3)
+        ref=controle.result()
+        depois,_=ler_remarcacoes(leitor)
+        assert leituras and all(h in (antes,depois) for h,ms in leituras)
+        log('concorrencia',segundos_ate_conferencia=duracao,mudou=antes!=depois,
+                leituras=len(leituras),ms=[ms for h,ms in leituras])
+
     assert ref==novo,(ref,novo)
     log('motor',selo=selo,lotes=len(carga),resultado=novo)
 def preparar_dia(r,cofre):
