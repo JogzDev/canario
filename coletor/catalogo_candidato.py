@@ -67,6 +67,8 @@ def pendentes(marcas, dia, individual=False):
 
 
 def planejar(mapa, estado, plataforma="", marca=""):
+    if plataforma == "todas" and not marca:
+        plataforma = ""
     if plataforma and plataforma not in PLATAFORMAS:
         raise ValueError("Plataforma inválida")
     if marca:
