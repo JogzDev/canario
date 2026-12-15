@@ -16,7 +16,7 @@ def assinatura(db):
     s='\n'.join(f"""select '{t}',count(*),encode(sha256(coalesce(string_agg(h,''::bytea order by h),''::bytea)),'hex')
     from (select sha256(record_send(x)) h from (select {campos} from {t}) x) a;""" for t,campos in CAMPOS.items())
     return {k:(int(n),h) for k,n,h in (l.split('|') for l in sql(s,db).splitlines())}
-def qualidade(primeira):
+def qualidade(primeira,hoje):
     with ThreadPoolExecutor(max_workers=2) as pool:a,b=pool.map(assinatura,[C,D])
     assert len(a)==11 and a==b,[(k,a[k],b[k]) for k in a if a[k]!=b[k]]
     assert all(n>0 for n,_ in a.values()),"conjunto vazio na comparação"
@@ -24,7 +24,8 @@ def qualidade(primeira):
     assert sql("select count(*) from produto_termos where origem in ('manual','visao')")=='200'
     marcas=sql("select segmento,observado_em,produtos_observados,marcas_observadas from observacoes_publicadas_do_painel order by segmento").splitlines()
     assert len(marcas)==2 and marcas[0].endswith('|13') and marcas[1].endswith('|14')
-    assert marcas[1].split('|')[1]=='2026-12-15' and marcas[0].split('|')[1]==('2026-12-14' if primeira else '2026-12-15')
+    ontem='2026-12-14' if hoje=='2026-12-15' else '2026-12-15'
+    assert marcas[1].split('|')[1]==hoje and marcas[0].split('|')[1]==(ontem if primeira else hoje)
     log('qualidade',primeira=primeira,contagens={k:x[0] for k,x in a.items()},sha256=sha(json.dumps(a,sort_keys=True).encode()),painel=marcas)
 def recuperar(abertura,cofre):
     d='2026-12-13'
