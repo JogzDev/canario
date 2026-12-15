@@ -1,0 +1,44 @@
+name: Laboratório de retenção e restauração
+on:
+  push:
+    branches: [codex/ensaio-retencao-22-dias]
+    paths:
+      - 'ferramentas/ensaio_retencao/**'
+      - '.github/workflows/ensaio-retencao.yml'
+permissions:
+  contents: read
+jobs:
+  laboratorio:
+    name: PostgreSQL 17 e PostgREST com dados sintéticos
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Preparar os programas de teste
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fLsS --retry 3 -o postgrest.tar.xz https://github.com/PostgREST/postgrest/releases/download/v16.8/postgrest-v16.8-linux-static-x86-64.tar.xz
+          echo 'b71a3d14938c9539d04080d14ecfb21bf2ee010feb8f20261abd38eabcaf2fac  postgrest.tar.xz' | sha256sum -c -
+          tar xJf postgrest.tar.xz postgrest
+          chmod 755 postgrest
+          docker build --tag lab-retencao - <<'IMAGE'
+          FROM postgres:17-bookworm
+          RUN apt-get update && apt-get install -y --no-install-recommends python3 && rm -rf /var/lib/apt/lists/*
+          ENV PG_BIN=/usr/lib/postgresql/17/bin POSTGREST=/usr/local/bin/postgrest P32=/p32.sql
+          USER postgres
+          ENTRYPOINT ["/usr/bin/python3","-Bu","/ensaio/fluxo.py"]
+          IMAGE
+      - name: Publicar no banco descartável e restaurar sem acesso à rede
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+            --shm-size=256m \
+            -v "$RUNNER_TEMP/postgrest:/usr/local/bin/postgrest:ro" \
+            -v "$GITHUB_WORKSPACE/ferramentas/ensaio_retencao:/ensaio:ro" \
+            -v "$GITHUB_WORKSPACE/supabase/migrations/20261215050000_p32_publicacao_em_lotes.sql:/p32.sql:ro" \
+            lab-retencao

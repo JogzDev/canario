@@ -1,0 +1,9 @@
+# Laboratório de retenção
+
+Ensaio descartável com PostgreSQL 17, PostgREST 16.8 e dados inteiramente sintéticos. A rotina da branch de ensaio executa o processo como usuário sem privilégios dentro de um contêiner sem rede. A imagem e o binário são obtidos antes do teste. O fluxo não recebe credenciais, não visita lojas e não publica artefatos de dados.
+
+- A estrutura de teste reproduz somente as tabelas e funções do motor, com relógio controlado e registro de fila simulado. A P32 é lida diretamente das migrações do repositório e conferida por SHA-256. O despachante e a manutenção são chamados explicitamente.
+- O ensaio gera a base curta e restaura seus arquivos em um terceiro banco. Em seguida valida as etapas de conversão. Carrega os dias anteriores em grupos de quatro e testa as duas publicações em ordem, com um controle independente no formato anterior.
+- O arquivo é uma pasta temporária privada. Há testes de ausência, truncamento, troca de parte, falta de prova, repetição de requisição e perda de um dia. Depois da restauração, a assinatura inclui os IDs e horários do próprio banco. Entre as publicações independentes, o teste compara os campos de mercado e normaliza diferenças de horário e de IDs internos de eventos e agregados.
+- Cada linha iniciada por ENSAIO contém apenas medições, totais ou assinaturas. Os tamanhos são medidos em bytes no banco de teste, separados do controle e do banco de restauração. A primeira projeção utiliza o ajuste fixo de 163.742.850 bytes. A segunda soma outros 6.438.912 bytes. A terceira soma ao fechamento de referência de 379.558.709 bytes a variação em relação à base curta sintética. As três devem permanecer dentro de 415.000.000 bytes.
+- O SQL contém suposições exclusivas do laboratório. A conta de tamanho não cobre WAL, o disco do serviço gerenciado ou o tráfego de outros consumidores. Os dados transitórios e o arquivo somem no encerramento.
