@@ -1317,8 +1317,9 @@ def vtex_extrair(p, dominio=None):
 # Shopify
 # ---------------------------------------------------------------------------
 
-def shopify_todos(dominio, estado):
+def shopify_todos(dominio, estado, *, confirmar_fim=False):
     pagina = 1
+    vistos = set()
     while True:
         url = "https://{}/products.json?limit=250&page={}".format(dominio, pagina)
         if not robots_permite(dominio, "/products.json")[0]:
@@ -1332,44 +1333,57 @@ def shopify_todos(dominio, estado):
             estado["erro"] = "http {}".format(codigo)
             return
         try:
-            produtos = (json.loads(corpo) or {}).get("products") or []
+            resposta = json.loads(corpo)
         except ValueError:
             estado["erro"] = "resposta nao-json"
+            return
+        produtos = resposta.get("products") if isinstance(resposta, dict) else None
+        if not isinstance(produtos, list) or (confirmar_fim and codigo != 200):
+            estado["erro"] = "página Shopify incompleta"
             return
         if not produtos:
             return
         for p in produtos:
+            if confirmar_fim:
+                identificador = str(p.get("id") or "") if isinstance(p, dict) else ""
+                if not identificador or identificador in vistos:
+                    estado["erro"] = "página Shopify com identificador ausente ou repetido"
+                    return
+                vistos.add(identificador)
             p["_dominio"] = dominio
             yield p
         pagina += 1
-        if len(produtos) < 250:
+        # Nas candidatas, uma página curta pode ter outra cheia logo depois.
+        # Exigir uma lista vazia e recusar repetição para não rodar sem fim.
+        if not confirmar_fim and len(produtos) < 250:
             return
 
 
 def _catalogo_shopify(marca, hoje, estado):
     dominio = marca["dominio"]
-    if marca["nome"] != "Iorane":
-        yield from shopify_todos(dominio, estado)
-        return
+    if marca["nome"] == "Iorane":
+        # A materialização do CSV pode chegar antes da migration. Só coletar
+        # os novos IDs após a proteção contra saídas e novidades artificiais.
+        trocas = supabase_rest.selecionar(
+            "trocas_de_catalogo",
+            "?select=em&marca_id=eq.{}&de=eq.vtex&para=eq.shopify&em=eq.2026-12-14"
+            .format(int(marca["id"])))
+        if len(trocas) != 1 or hoje < date.fromisoformat(trocas[0]["em"]):
+            estado["erro"] = "Iorane sem troca de catálogo confirmada na A72"
+            return
 
-    # A materialização do CSV pode chegar antes da migration. Só coletar
-    # os novos IDs após a proteção contra saídas e novidades artificiais.
-    trocas = supabase_rest.selecionar(
-        "trocas_de_catalogo",
-        "?select=em&marca_id=eq.{}&de=eq.vtex&para=eq.shopify&em=eq.2026-12-14"
-        .format(int(marca["id"])))
-    if len(trocas) != 1 or hoje < date.fromisoformat(trocas[0]["em"]):
-        estado["erro"] = "Iorane sem troca de catálogo confirmada na A72"
+    elif marca.get("segmento") != "catalogo_candidato_br":
+        yield from shopify_todos(dominio, estado)
         return
 
     # Evitar que o primeiro lote vire a base de comparação se uma das
     # páginas seguintes falhar. A gravação continua em lotes normais.
-    produtos = list(shopify_todos(dominio, estado))
+    produtos = list(shopify_todos(dominio, estado, confirmar_fim=True))
     if estado["erro"]:
         return
     ids = {str(p.get("id") or "") for p in produtos}
     if not produtos or "" in ids or len(ids) != len(produtos):
-        estado["erro"] = "Iorane com catálogo vazio ou identificadores inválidos"
+        estado["erro"] = "Catálogo Shopify vazio ou identificadores inválidos"
         return
     yield from produtos
 
