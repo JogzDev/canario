@@ -1,0 +1,63 @@
+name: Recuperar cópia cifrada de laboratório
+on:
+  push:
+    branches: [codex/ensaio-retencao-22-dias]
+    paths:
+      - 'ferramentas/ensaio_cifra/**'
+      - '.github/workflows/ensaio-cifra.yml'
+permissions:
+  contents: read
+jobs:
+  recuperar:
+    if: github.repository == 'JogzDev/canario' && github.actor == 'JogzDev'
+    name: Validar cópia privada em um banco vazio
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Baixar a amostra cifrada e testar integridade
+        env:
+          LEITURA: ${{ secrets.ENSAIO_LEITURA_16DEZ_CIFRA }}
+        run: |
+          set -euo pipefail
+          umask 077
+          node ferramentas/ensaio_cifra/receber.mjs
+      - name: Preparar os programas de teste
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fLsS --retry 3 -o postgrest.tar.xz https://github.com/PostgREST/postgrest/releases/download/v16.8/postgrest-v16.8-linux-static-x86-64.tar.xz
+          echo 'b71a3d14938c9539d04080d14ecfb21bf2ee010feb8f20261abd38eabcaf2fac  postgrest.tar.xz' | sha256sum -c -
+          tar xJf postgrest.tar.xz postgrest
+          chmod 755 postgrest
+          docker build --tag lab-retencao - <<'IMAGE'
+          FROM postgres:17-bookworm
+          RUN apt-get update && apt-get install -y --no-install-recommends python3 && rm -rf /var/lib/apt/lists/*
+          ENV PG_BIN=/usr/lib/postgresql/17/bin POSTGREST=/usr/local/bin/postgrest P32=/p32.sql
+          USER postgres
+          ENTRYPOINT ["/usr/bin/python3","-Bu","/ensaio/fluxo.py"]
+          IMAGE
+      - name: Restaurar o banco compacto e reparar uma data
+        env:
+          PACOTE: '93a57159204ba5c5ce81a9169cf44e27c942c041f87fe5ec42394e24f0052e7b'
+          INICIO: '180639411'
+        run: |
+          set -euo pipefail
+          test ! -e "$RUNNER_TEMP/privado"
+          test ! -e "$RUNNER_TEMP/envio"
+          uid_pg=$(docker run --rm --network none --entrypoint id lab-retencao -u)
+          [[ "$uid_pg" =~ ^[1-9][0-9]*$ ]]
+          sudo chown -R "$uid_pg" "$RUNNER_TEMP/isolado/validado"
+          sudo chmod -R go-rwx "$RUNNER_TEMP/isolado/validado"
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+            --shm-size=256m --entrypoint /usr/bin/python3 \
+            -v "$RUNNER_TEMP/postgrest:/usr/local/bin/postgrest:ro" \
+            -v "$GITHUB_WORKSPACE/ferramentas/ensaio_retencao:/ensaio:ro" \
+            -v "$RUNNER_TEMP/isolado/validado:/envio:ro" \
+            lab-retencao -Bu /ensaio/transporte.py receber "$PACOTE" "$INICIO"
+      - name: Descartar somente a pasta criada no executor
+        if: always()
+        run: sudo python3 -c 'import shutil,sys; shutil.rmtree(sys.argv[1],ignore_errors=False)' "$RUNNER_TEMP/isolado" || test ! -e "$RUNNER_TEMP/isolado"
